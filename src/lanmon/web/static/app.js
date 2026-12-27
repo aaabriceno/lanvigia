@@ -109,9 +109,9 @@
       return box;
     }
     box.appendChild(el("div", "", "Falta permiso para ver el tráfico."));
-    const btn = el("button", "link-btn", "Ver cómo activarlo");
+    const btn = el("button", "link-btn", "Activar");
     btn.type = "button";
-    btn.addEventListener("click", () => switchTab("security"));
+    btn.addEventListener("click", openCaptureDialog);
     box.appendChild(btn);
     return box;
   }
@@ -177,7 +177,9 @@
       renderDnsAndFlows();
     });
 
-    $("btn-open-security-tab").addEventListener("click", () => switchTab("security"));
+    $("btn-enable-capture").addEventListener("click", openCaptureDialog);
+    $("btn-capture-allow").addEventListener("click", requestCapture);
+    $("btn-capture-later").addEventListener("click", dismissCaptureDialog);
     $("priv-pill").addEventListener("click", () => {
       if (state.status?.unlocked) switchTab("security");
     });
@@ -470,19 +472,71 @@
     const text = $("priv-pill-text");
     if (captureMode === "l2_raw") {
       pill.className = "priv-box ok";
-      text.textContent = sec.has_capture_helper
-        ? "L2 Helper (lanmon-cap)"
-        : sec.has_cap_net_raw
-          ? "L2 CAP_NET_RAW"
-          : sec.is_admin_or_root
-            ? "L2 Privilegiado"
-            : "L2 Npcap";
+      text.textContent = "Tráfico: activado";
       $("mode-banner").classList.add("hidden");
     } else {
       pill.className = "priv-box warn";
-      text.textContent = "Modo limitado";
-      $("mode-banner-text").textContent = sec.remediation_hint || "";
+      text.textContent = "Tráfico: desactivado";
+      $("mode-banner-text").textContent = sec.can_capture_l2
+        ? "Ya tienes lo necesario: cierra y vuelve a abrir la aplicación."
+        : "Ves los equipos, pero no cuánto descargan y suben.";
+      $("btn-enable-capture").classList.toggle("hidden", Boolean(sec.can_capture_l2));
       $("mode-banner").classList.remove("hidden");
+    }
+  }
+
+  // Pregunta una vez al abrir; «Ahora no» se recuerda y el aviso superior sigue disponible.
+  let captureAsked = false;
+  function offerCapture(status) {
+    if (captureAsked || !status || !settings.current()) return;
+    captureAsked = true;
+    if (status.capture_mode !== "l2_raw" && status.security?.can_request_capture && settings.current().ask_capture) {
+      openCaptureDialog();
+    }
+  }
+
+  function openCaptureDialog() {
+    const sec = state.status?.security || {};
+    const windows = sec.platform === "win32";
+    $("capture-how").textContent = windows
+      ? "Windows necesita un programa gratuito llamado Npcap. Se abrirá su página oficial para que lo instales."
+      : "Tu sistema te pedirá la contraseña una sola vez. El permiso es solo para la parte que mide.";
+    $("btn-capture-allow").textContent = windows ? "Ir a instalar Npcap" : "Permitir";
+    $("btn-capture-allow").disabled = !sec.can_request_capture;
+    showCaptureMessage(sec.can_request_capture ? "" : sec.remediation_hint, true);
+    $("capture-modal").classList.remove("hidden");
+    (sec.can_request_capture ? $("btn-capture-allow") : $("btn-capture-later")).focus();
+  }
+
+  function showCaptureMessage(text, isError) {
+    const box = $("capture-message");
+    box.textContent = text || "";
+    box.className = text ? (isError ? "form-error" : "form-ok") : "hidden";
+  }
+
+  async function dismissCaptureDialog() {
+    $("capture-modal").classList.add("hidden");
+    settings.setQuiet({ ask_capture: false });
+  }
+
+  async function requestCapture() {
+    const btn = $("btn-capture-allow");
+    btn.disabled = true;
+    showCaptureMessage("Esperando tu respuesta…", false);
+    try {
+      const { result, message } = await apiFetch("/api/capture/enable", { method: "POST" });
+      if (result === "granted") {
+        $("capture-modal").classList.add("hidden");
+        settings.toast(message);
+        await refreshStatus();
+        refreshDashboard();
+      } else {
+        showCaptureMessage(message, result === "failed");
+      }
+    } catch (err) {
+      showCaptureMessage(err.message, true);
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -491,6 +545,7 @@
     if (!data || !data.unlocked) return;
 
     updatePrivilegeUI(data.status?.security, data.status?.capture_mode);
+    offerCapture(data.status);
     const ifaces = (data.local_interfaces || []).map((i) => `${i.name} · ${i.subnet}`).join(" | ");
     $("topbar-subtitle").textContent = ifaces || "Sin interfaz activa";
 
@@ -849,10 +904,10 @@
     const ns = "http://www.w3.org/2000/svg";
     const W = width;
     const H = height;
-    const padL = 62;
+    const padL = 74;
     const padR = 8;
-    const padT = 24; // espacio para la leyenda
-    const padB = 18;
+    const padT = 28; // espacio para la leyenda
+    const padB = 22;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
 
@@ -875,10 +930,10 @@
 
       const lbl = document.createElementNS(ns, "text");
       lbl.setAttribute("x", String(padL - 5));
-      lbl.setAttribute("y", String(y + 3));
+      lbl.setAttribute("y", String(y + 4));
       lbl.setAttribute("text-anchor", "end");
       lbl.setAttribute("fill", "var(--text-muted)");
-      lbl.setAttribute("font-size", "11");
+      lbl.setAttribute("font-size", "13");
       lbl.setAttribute("font-family", "ui-monospace, monospace");
       lbl.textContent = formatBytes(Math.round(maxVal * ratio));
       svg.appendChild(lbl);
@@ -912,19 +967,19 @@
 
     // Legend top-right inside chart
     const legRx = document.createElementNS(ns, "text");
-    legRx.setAttribute("x", String(W - 150));
-    legRx.setAttribute("y", "11");
+    legRx.setAttribute("x", String(Math.max(0, W - 178)));
+    legRx.setAttribute("y", "13");
     legRx.setAttribute("fill", "var(--series-down)");
-    legRx.setAttribute("font-size", "11");
+    legRx.setAttribute("font-size", "13");
     legRx.setAttribute("font-family", "ui-monospace, monospace");
     legRx.textContent = "— Descarga";
     svg.appendChild(legRx);
 
     const legTx = document.createElementNS(ns, "text");
-    legTx.setAttribute("x", String(W - 66));
-    legTx.setAttribute("y", "11");
+    legTx.setAttribute("x", String(Math.max(86, W - 80)));
+    legTx.setAttribute("y", "13");
     legTx.setAttribute("fill", "var(--series-up)");
-    legTx.setAttribute("font-size", "11");
+    legTx.setAttribute("font-size", "13");
     legTx.setAttribute("font-family", "ui-monospace, monospace");
     legTx.textContent = "— Subida";
     svg.appendChild(legTx);
@@ -936,8 +991,11 @@
       lbl.setAttribute("y", String(H - 4));
       lbl.setAttribute("text-anchor", anchor);
       lbl.setAttribute("fill", "var(--text-dim)");
-      lbl.setAttribute("font-size", "11");
-      lbl.textContent = formatTime(pt.ts);
+      lbl.setAttribute("font-size", "13");
+      // Sin segundos cuando el gráfico es estrecho: las dos horas se encimarían.
+      lbl.textContent = plotW < 170
+        ? new Date(Number(pt.ts) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : formatTime(pt.ts);
       svg.appendChild(lbl);
     });
 
@@ -1277,23 +1335,11 @@
       secBox.appendChild(row);
     });
 
-    if (sec.platform === "linux" && !sec.can_capture_l2) {
-      secBox.appendChild(
-        el(
-          "div",
-          "auth-hint",
-          "Habilita captura ARP/L2 completa otorgando CAP_NET_RAW únicamente al helper aislado:"
-        )
-      );
-      secBox.appendChild(el("pre", "code-block", "sudo setcap cap_net_raw=eip dist/lanmon-cap\n./dist/lanmon-desktop.bin"));
-    } else if (sec.platform === "win32" && !sec.can_capture_l2) {
-      secBox.appendChild(
-        el(
-          "div",
-          "auth-hint",
-          "En Windows, instala Npcap (sin restringir acceso solo a Administradores) para captura L2 completa."
-        )
-      );
+    if (state.status?.capture_mode !== "l2_raw") {
+      const btn = el("button", "tb-btn tb-btn-primary", "Activar medición de tráfico");
+      btn.type = "button";
+      btn.addEventListener("click", openCaptureDialog);
+      secBox.appendChild(btn);
     }
   }
 

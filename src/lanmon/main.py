@@ -22,6 +22,7 @@ from lanmon.security.keyring_store import (
 from lanmon.security.privileges import (
     drop_privileges_keep_net_raw,
     find_capture_helper,
+    find_helper_to_authorize,
     get_privilege_status,
     has_net_raw_capability,
     prevent_privilege_escalation,
@@ -128,7 +129,9 @@ def _share_bundled_files() -> None:
                 os.chmod(path, os.stat(path).st_mode | 0o044)
 
 
-def _enforce_least_privilege(preferred_user: Optional[str] = None) -> tuple[bool, str]:
+def _enforce_least_privilege(
+    preferred_user: Optional[str] = None, may_request_capture: bool = False
+) -> tuple[bool, str]:
     """Baja de root al usuario sin privilegios y bloquea cualquier re-escalada vía kernel.
 
     Se ejecuta en modo single-thread antes de abrir DB, logs o hilos de red para que
@@ -151,7 +154,9 @@ def _enforce_least_privilege(preferred_user: Optional[str] = None) -> tuple[bool
 
     # Con el helper aislado no se bloquea: PR_SET_NO_NEW_PRIVS le impediría obtener
     # CAP_NET_RAW, y él mismo se restringe nada más abrir el socket.
-    if has_net_raw_capability() or find_capture_helper() is None:
+    # Tampoco si la ventana puede pedir ese permiso: bloquearía el diálogo de contraseña.
+    helper = find_helper_to_authorize() if may_request_capture else find_capture_helper()
+    if has_net_raw_capability() or helper is None:
         prevent_privilege_escalation()
     return True, os.environ.get("USER", "unprivileged")
 
@@ -252,7 +257,7 @@ def main(argv: Optional[list[str]] = None, stop: Optional[StopSignal] = None) ->
 
     notices: list[str] = []
     if mode != "l2_raw":
-        notices.append(f"Modo limitado, sin datos de tráfico. {get_privilege_status()['remediation_hint']}")
+        notices.append(f"Modo limitado, sin medición de tráfico. {get_privilege_status()['remediation_hint']}")
     else:
         bus.subscribe("sniffer.error", lambda msg: notices.append(f"Falló la captura: {msg.payload['error']}"))
 

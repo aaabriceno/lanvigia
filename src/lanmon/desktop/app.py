@@ -261,7 +261,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = build_desktop_arg_parser()
     args = parser.parse_args(argv)
 
-    ok, detail = _enforce_least_privilege(args.run_as)
+    ok, detail = _enforce_least_privilege(args.run_as, may_request_capture=True)
     if not ok:
         print(detail, file=sys.stderr)
         return 1

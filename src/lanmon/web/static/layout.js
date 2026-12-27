@@ -2,7 +2,7 @@
 (() => {
   "use strict";
 
-  const DEFAULTS = { sidebar_w: 230, inspector_w: 340, dock_h: 220, ui_scale: 1.15 };
+  const DEFAULTS = { sidebar_w: 230, inspector_w: 370, dock_h: 270, ui_scale: 1.15 };
   // share: parte máxima de la ventana que puede ocupar el panel.
   const PANELS = {
     sidebar_w: { min: 170, max: 420, share: 0.3, axis: "w", cssVar: "--sidebar-w", handle: "split-sidebar", dir: 1 },

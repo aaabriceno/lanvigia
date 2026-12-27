@@ -83,6 +83,15 @@
     return true;
   }
 
+  // Guarda una preferencia que no se edita en esta ventana.
+  async function setQuiet(changes) {
+    try {
+      settings = await post("/api/settings", changes);
+    } catch (err) {
+      console.warn("No se pudo guardar la preferencia:", err.message);
+    }
+  }
+
   const radios = (name) => [...document.querySelectorAll(`input[name="${name}"]`)];
   const checkboxes = (group) => [...document.querySelectorAll(`#${group} input[type="checkbox"]`)];
 
@@ -348,7 +357,7 @@
     deps.onSortChange(settings.default_sort);
   }
 
-  const api = { parsePorts, findNewDevices, matchesQuery, init, open, toast, saveFile, current: () => settings };
+  const api = { parsePorts, findNewDevices, matchesQuery, init, open, setQuiet, toast, saveFile, current: () => settings };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.LanmonSettings = api;
 })();

@@ -7,7 +7,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_PREFS: dict[str, float] = {"sidebar_w": 230, "inspector_w": 340, "dock_h": 220, "ui_scale": 1.15}
+DEFAULT_PREFS: dict[str, float] = {"sidebar_w": 230, "inspector_w": 370, "dock_h": 270, "ui_scale": 1.15}
 
 # Mínimo y máximo de cada valor. El navegador aplica además límites según la ventana.
 LIMITS: dict[str, tuple[float, float]] = {

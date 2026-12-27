@@ -174,10 +174,10 @@
       <main class="main-pane">
         <div id="mode-banner" class="notice-bar hidden">
           <div>
-            <strong>Modo limitado:</strong>
+            <strong>El tráfico no se está midiendo.</strong>
             <span id="mode-banner-text"></span>
           </div>
-          <button id="btn-open-security-tab" type="button" class="tb-btn">Ver cómo activarlo</button>
+          <button id="btn-enable-capture" type="button" class="tb-btn tb-btn-primary">Activar</button>
         </div>
 
         <!-- View 1: 2D Hierarchical Topology + Timeline -->
@@ -246,7 +246,7 @@
         <!-- View 2: Full-Height Master Devices Table -->
         <section id="tab-devices" class="view-pane hidden">
           <div class="pane-toolbar">
-            <div class="pane-title">Inventario de dispositivos</div>
+            <div class="pane-title">Dispositivos</div>
             <div class="pane-tools">
               <select id="device-status-filter" class="tb-select">
                 <option value="all">Estado: Todos</option>
@@ -505,7 +505,7 @@
                 <span id="about-version" class="mono">—</span>
               </div>
               <div class="setting" data-keywords="permisos">
-                <div class="setting-text"><strong>Modo de captura</strong><span>Completo permite ver el tráfico. La sección Seguridad explica cómo activarlo.</span></div>
+                <div class="setting-text"><strong>Modo de captura</strong><span>Completo permite ver el tráfico. Si está limitado, actívalo desde el aviso superior.</span></div>
                 <span id="about-mode">—</span>
               </div>
               <div class="setting setting-wide" data-keywords="ubicacion archivo">
@@ -517,6 +517,23 @@
               <button id="btn-reset-section" type="button" class="link-btn">Restaurar esta sección</button>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+    <!-- Permiso para medir tráfico -->
+    <div id="capture-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="capture-title">
+      <div class="modal-card capture-card">
+        <h2 id="capture-title">¿Permitir que LAN Monitor mida el tráfico?</h2>
+        <p>Podrás ver cuánto descarga y sube cada equipo, qué sitios se consultan y alertas de actividad extraña.</p>
+        <ul>
+          <li>Los datos se guardan cifrados en este equipo y no se envían a nadie.</li>
+          <li id="capture-how"></li>
+          <li>Si no lo permites, seguirás viendo qué equipos hay en tu red.</li>
+        </ul>
+        <div id="capture-message" class="hidden" role="status"></div>
+        <div class="modal-actions">
+          <button id="btn-capture-later" type="button" class="tb-btn">Ahora no</button>
+          <button id="btn-capture-allow" type="button" class="tb-btn tb-btn-primary">Permitir</button>
         </div>
       </div>
     </div>

@@ -38,6 +38,7 @@ from lanmon.security.privileges import (
     find_capture_helper,
     get_privilege_status,
     prevent_privilege_escalation,
+    request_capture_permission,
 )
 from lanmon.storage.db import Database
 from lanmon.traffic.sniffer import Sniffer, TrafficStats
@@ -207,6 +208,7 @@ class LanMonitorSessionManager:
         self._event_bus: Optional[EventBus] = None
         self._unsubscribe_bus: Optional[Callable[[], None]] = None
         self._capture_mode: str = "l3_unprivileged"
+        self._capture_request = threading.Lock()
         self._db_key: Optional[str] = None
         self._running = False
         self._scanning_now = False
@@ -473,12 +475,32 @@ class LanMonitorSessionManager:
                 self._scan_trigger.set()
 
             if needs_rebuild and saved_key is not None:
-                self.stop()
-                with self._lock:
-                    if self._engine is None:
-                        self._start_engine_locked(saved_key)
+                self._rebuild_engine(saved_key)
 
             return self.get_status()
+
+    def _rebuild_engine(self, key: str) -> None:
+        """Reinicia el motor con la configuración actual. Requiere self._restart_lock."""
+        self.stop()
+        with self._lock:
+            if self._engine is None:
+                self._start_engine_locked(key)
+
+    def enable_capture(self) -> dict[str, str]:
+        """Pide permiso para medir tráfico y, si se concede, reinicia el motor para usarlo."""
+        if not self._capture_request.acquire(blocking=False):
+            raise DeviceActionError(409, "Ya hay una solicitud de permiso abierta.")
+        try:
+            result, message = request_capture_permission()
+            if result == "granted":
+                with self._restart_lock:
+                    with self._lock:
+                        key = self._db_key if self._engine is not None else None
+                    if key is not None:
+                        self._rebuild_engine(key)
+            return {"result": result, "message": message}
+        finally:
+            self._capture_request.release()
 
     def _run_loop(
         self, engine: LanMonitorEngine, stop_event: threading.Event, scan_trigger: threading.Event
@@ -1046,6 +1068,14 @@ def create_app(
             raise HTTPException(status_code=400, detail="Falta confirmar el borrado.")
         try:
             return {"deleted": manager.clear_history()}
+        except DeviceActionError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    @app.post("/api/capture/enable")
+    def api_enable_capture():
+        """Abre la ventana de permiso del sistema (Linux) o la página de Npcap (Windows)."""
+        try:
+            return manager.enable_capture()
         except DeviceActionError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 

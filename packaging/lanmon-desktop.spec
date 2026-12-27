@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-import os
+import re
 import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
@@ -47,6 +47,39 @@ for pkg in ("scapy", "sqlcipher3", "webview", "keyring"):
 if sys.platform == "linux":
     hiddenimports += ["qtpy", "PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore"]
 
+version = re.search(r'__version__ = "([\d.]+)"', (SRC / "lanmon" / "__init__.py").read_text(encoding="utf-8")).group(1)
+
+
+def windows_details(description, filename):
+    """Icono y ficha que Windows muestra en Propiedades > Detalles."""
+    if sys.platform != "win32":
+        return {}
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+    )
+
+    numbers = tuple(int(n) for n in version.split(".")) + (0,)
+    fields = {
+        "ProductName": "LAN Monitor",
+        "ProductVersion": version,
+        "FileVersion": version,
+        "FileDescription": description,
+        "OriginalFilename": filename,
+        "CompanyName": "LanVigia",
+        "LegalCopyright": "MIT License",
+    }
+    return {
+        "icon": str(ROOT / "packaging" / "lanvigia.ico"),
+        "version": VSVersionInfo(
+            ffi=FixedFileInfo(filevers=numbers, prodvers=numbers),
+            kids=[
+                StringFileInfo([StringTable("040904B0", [StringStruct(k, v) for k, v in fields.items()])]),
+                VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+            ],
+        ),
+    }
+
+
 exe_name = "lanmon-desktop.bin" if sys.platform.startswith("linux") else "lanmon-desktop"
 
 a = Analysis(
@@ -74,6 +107,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
+    **windows_details("LAN Monitor", "lanmon-desktop.exe"),
     console=(sys.platform != "win32"),
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -97,5 +131,6 @@ cli_exe = EXE(
     name="lanmon",
     strip=False,
     upx=False,
+    **windows_details("LAN Monitor (terminal)", "lanmon.exe"),
     console=True,
 )

@@ -2,13 +2,16 @@ import ctypes
 import os
 import shutil
 import struct
+import subprocess
 import sys
+import webbrowser
 from pathlib import Path
 from typing import Optional
 
 _PR_SET_KEEPCAPS = 8
 _PR_SET_NO_NEW_PRIVS = 38
 _LINUX_CAPABILITY_VERSION_3 = 0x20080522
+NPCAP_URL = "https://npcap.com/#download"
 _CAP_NET_RAW_BIT = 1 << 13  # CAP_NET_RAW = 13 en <linux/capability.h>
 
 
@@ -213,31 +216,90 @@ def file_has_net_raw_cap(path: Path) -> bool:
     return bool(permitted_lo & _CAP_NET_RAW_BIT)
 
 
+def _bundled_helpers() -> list[Path]:
+    """Lugares donde la propia aplicación deja a lanmon-cap."""
+    return [
+        Path(sys.executable).resolve().parent / "lanmon-cap",
+        Path(__file__).resolve().parents[3] / "dist" / "lanmon-cap",
+    ]
+
+
+def _is_program(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
+
+
 def find_capture_helper() -> Optional[Path]:
     """Localiza el micro-worker 'lanmon-cap' si existe y posee CAP_NET_RAW (o root)."""
     if sys.platform != "linux":
         return None
-    candidates: list[Path] = []
-    exe_dir = Path(sys.executable).resolve().parent
-    candidates.append(exe_dir / "lanmon-cap")
-    repo_dist = Path(__file__).resolve().parents[3] / "dist" / "lanmon-cap"
-    candidates.append(repo_dist)
+    candidates = _bundled_helpers()
     which_hit = shutil.which("lanmon-cap")
     if which_hit:
         candidates.append(Path(which_hit))
 
     is_root = os.geteuid() == 0
-    seen: set[Path] = set()
-    for candidate in candidates:
-        resolved = candidate.resolve() if candidate.exists() else candidate
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        if not resolved.is_file() or not os.access(resolved, os.X_OK):
-            continue
-        if is_root or file_has_net_raw_cap(resolved):
-            return resolved
+    for candidate in dict.fromkeys(path.resolve() for path in candidates):
+        if _is_program(candidate) and (is_root or file_has_net_raw_cap(candidate)):
+            return candidate
     return None
+
+
+def find_helper_to_authorize() -> Optional[Path]:
+    """Helper incluido con la aplicación al que se le puede pedir el permiso.
+
+    Nunca se busca en PATH: solo se autoriza el programa que distribuye la aplicación.
+    """
+    if sys.platform != "linux":
+        return None
+    return next((path.resolve() for path in _bundled_helpers() if _is_program(path)), None)
+
+
+def _system_program(name: str) -> Optional[str]:
+    # Rutas fijas del sistema: un programa homónimo en PATH no debe ejecutarse como root.
+    return next((str(Path(d) / name) for d in ("/usr/bin", "/usr/sbin", "/sbin") if _is_program(Path(d) / name)), None)
+
+
+def can_request_capture() -> bool:
+    """Indica si la aplicación puede pedir el permiso con una ventana del sistema."""
+    if sys.platform == "win32":
+        return not _has_windows_npcap()
+    return bool(
+        find_helper_to_authorize()
+        and _system_program("pkexec")
+        and _system_program("setcap")
+        and not is_no_new_privs_enabled()
+    )
+
+
+def request_capture_permission() -> tuple[str, str]:
+    """Pide el permiso para medir tráfico. Devuelve (resultado, explicación).
+
+    Resultados: "granted", "cancelled", "install" (Windows necesita Npcap) o "failed".
+    """
+    if sys.platform == "win32":
+        webbrowser.open(NPCAP_URL)
+        return "install", (
+            "Se abrió la página de Npcap. Descarga el instalador, acéptalo cuando Windows "
+            "pregunte y vuelve a abrir LAN Monitor."
+        )
+    helper = find_helper_to_authorize()
+    if helper is None or not can_request_capture():
+        return "failed", "Este sistema no permite pedir el permiso desde la aplicación."
+
+    # El ejecutable empaquetado cambia LD_LIBRARY_PATH; los programas del sistema no deben heredarlo.
+    env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD")}
+    command = [_system_program("pkexec"), _system_program("setcap"), "cap_net_raw=eip", str(helper)]
+    try:
+        code = subprocess.run(command, env=env, capture_output=True, timeout=180, check=False).returncode
+    except subprocess.TimeoutExpired:
+        return "cancelled", "Se agotó el tiempo para escribir la contraseña."
+    except OSError as exc:
+        return "failed", f"No se pudo pedir el permiso: {exc}"
+    if code == 126:
+        return "cancelled", "No se dio el permiso. Puedes activarlo cuando quieras."
+    if code == 0 and file_has_net_raw_cap(helper):
+        return "granted", "Medición de tráfico activada."
+    return "failed", f"No se pudo activar. Prueba en una terminal: sudo setcap cap_net_raw=eip '{helper}'"
 
 
 def get_privilege_status() -> dict[str, object]:
@@ -266,10 +328,11 @@ def get_privilege_status() -> dict[str, object]:
         elif is_admin:
             hint = "Captura L2 activa (root)."
         else:
+            target = find_helper_to_authorize()
             hint = (
-                "Modo L3 + caché ARP activo sin privilegios. "
-                "Asigna CAP_NET_RAW a lanmon-cap (sudo setcap cap_net_raw=eip dist/lanmon-cap) "
-                "para sniffing pasivo y ARP completo."
+                f"Para activarla, ejecuta: sudo setcap cap_net_raw=eip '{target}' (permiso CAP_NET_RAW)."
+                if target
+                else "Falta el programa lanmon-cap, que recibe el permiso CAP_NET_RAW. Descarga el paquete completo."
             )
     else:
         can_l2 = bool(is_admin)
@@ -288,6 +351,7 @@ def get_privilege_status() -> dict[str, object]:
         "helper_path": str(helper_path) if helper_path else None,
         "no_new_privs": no_new_privs,
         "can_capture_l2": can_l2,
+        "can_request_capture": not can_l2 and can_request_capture(),
         "capture_mode": capture_mode,
         "remediation_hint": hint,
     }

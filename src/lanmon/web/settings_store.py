@@ -37,12 +37,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "analyze_ports": [],  # vacío: la lista recomendada
     "muted_alerts": [],
     "notify_new_device": True,
+    "ask_capture": True,  # ofrecer la medición de tráfico al abrir
     "retention_days": 0,  # 0: conservar siempre
 }
 
 SECTIONS: dict[str, tuple[str, ...]] = {
     "appearance": ("theme", "accent", "density"),
-    "scan": ("scan_profile", "interval", "profile_ports", "l3_subnets"),
+    "scan": ("scan_profile", "interval", "profile_ports", "l3_subnets", "ask_capture"),
     "devices": ("columns", "default_sort", "analyze_ports"),
     "alerts": ("muted_alerts", "notify_new_device"),
     "data": ("retention_days",),
@@ -125,6 +126,7 @@ _VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "analyze_ports": _ports,
     "muted_alerts": _subset(ALERT_TYPES),
     "notify_new_device": _boolean,
+    "ask_capture": _boolean,
     "retention_days": _choice(0, 7, 30, 90, 365),
 }
 

@@ -15,12 +15,12 @@ Aplicación de escritorio y terminal para el monitoreo de la red local: descubre
 
 ## Instalación
 
-Los ejecutables para Linux y Windows se generan en GitHub: pestaña **Actions** → última ejecución de *Build Desktop Executables* → **Artifacts**.
+Descarga el paquete de tu sistema desde **Releases**.
 
-| | Ventana | Terminal |
-|---|---|---|
-| Linux | `lanmon-desktop.bin` | `lanmon` |
-| Windows | `lanmon-desktop.exe` | `lanmon.exe` |
+- **Linux:** descomprímelo y ejecuta `./instalar.sh` en una terminal. Después abre **LAN Monitor** desde el menú de aplicaciones. `./instalar.sh --quitar` lo desinstala.
+- **Windows:** descomprímelo y haz doble clic en `lanmon-desktop.exe`. Windows puede avisar de que no reconoce al editor, porque el programa no está firmado.
+
+El paquete también incluye la versión de terminal: `lanmon` en Linux y `lanmon.exe` en Windows.
 
 Para ejecutarlo desde el código (Python 3.10 o superior):
 
@@ -40,8 +40,10 @@ lanmon-desktop                   # o lanmon para la terminal
 
 Sin permiso de captura la aplicación funciona en modo limitado: encuentra equipos, pero no mide su tráfico.
 
-- **Linux:** `sudo setcap cap_net_raw=eip dist/lanmon-cap`, con `lanmon-cap` en la misma carpeta que los ejecutables.
-- **Windows:** instala [Npcap](https://npcap.com) sin restringirlo a administradores. La ventana necesita Microsoft Edge WebView2, incluido en Windows 11.
+La aplicación pregunta al abrir y se puede activar después desde el aviso superior.
+
+- **Linux:** aparece la ventana de contraseña del sistema. Para usar solo la terminal: `sudo setcap cap_net_raw=eip <carpeta>/lanmon-cap`.
+- **Windows:** la aplicación abre la página de [Npcap](https://npcap.com), que debes instalar sin restringirlo a administradores. La ventana necesita Microsoft Edge WebView2, incluido en Windows 11.
 
 ## Uso en la terminal
 
@@ -80,7 +82,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
 
 - No todos los equipos anuncian su nombre o modelo.
 - Con MAC aleatoria, habitual en celulares, no se puede saber el fabricante real.
-- Sin permiso de captura (modo limitado) no hay datos de tráfico; la sección Seguridad explica cómo activarlo.
+- Sin permiso de captura (modo limitado) no hay datos de tráfico; actívalo desde el aviso superior.
 - Analiza solo redes propias o en las que tengas autorización.
 
 ## Stack
@@ -110,6 +112,23 @@ En desarrollo activo. Ver el [plan de implementación](docs/superpowers/plans/20
 
 - [Spec de diseño](docs/superpowers/specs/2026-08-11-lan-monitor-design.md) — arquitectura, módulos, decisiones y su justificación.
 - [Plan de implementación](docs/superpowers/plans/2026-08-11-lan-monitor-v1.md) — tareas paso a paso con TDD.
+
+## Comprobar una descarga
+
+Descarga solo desde las **Releases** de este repositorio. Cada una incluye `SHA256SUMS.txt` y una firma de procedencia de GitHub, que demuestra que el archivo se compiló aquí a partir de este código:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS.txt
+gh attestation verify LanVigia-linux-x86_64.tar.gz --repo aaabriceno/lanvigia
+```
+
+Las copias modificadas por otras personas no tendrán esa firma.
+
+Los `.exe` todavía no llevan certificado de Windows, así que SmartScreen puede mostrar «Windows protegió su PC». Comprueba primero el archivo como se indica arriba; en Windows, la suma se obtiene con `Get-FileHash LanVigia-windows-x86_64.zip`.
+
+## Uso responsable
+
+Úsalo solo en redes tuyas o con permiso de su responsable. El programa se ofrece sin garantía, y quien lo usa o lo modifica responde de lo que haga con él.
 
 ## Licencia
 
