@@ -1,6 +1,8 @@
 import ctypes
 import os
+import shlex
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -259,6 +261,28 @@ def _system_program(name: str) -> Optional[str]:
     return next((str(Path(d) / name) for d in ("/usr/bin", "/usr/sbin", "/sbin") if _is_program(Path(d) / name)), None)
 
 
+def _packaged_authorizer(helper: Path) -> Optional[Path]:
+    """Programa del paquete .deb que da el permiso; con él, la ventana del sistema explica para qué es.
+
+    Solo sirve si pertenece a root y nadie más puede modificarlo, porque se ejecuta como root.
+    """
+    if helper.parent != Path("/opt/lanvigia"):
+        return None
+    script = helper.parent / "permitir-trafico"
+    try:
+        info = script.lstat()
+    except OSError:
+        return None
+    safe = stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+    return script if safe else None
+
+
+def manual_capture_command() -> Optional[str]:
+    """Orden para dar el permiso a mano, por si el sistema no puede mostrar su ventana."""
+    helper = find_helper_to_authorize()
+    return f"sudo setcap cap_net_raw=eip {shlex.quote(str(helper))}" if helper else None
+
+
 def can_request_capture() -> bool:
     """Indica si la aplicación puede pedir el permiso con una ventana del sistema."""
     if sys.platform == "win32":
@@ -288,7 +312,11 @@ def request_capture_permission() -> tuple[str, str]:
 
     # El ejecutable empaquetado cambia LD_LIBRARY_PATH; los programas del sistema no deben heredarlo.
     env = {k: v for k, v in os.environ.items() if k not in ("LD_LIBRARY_PATH", "LD_LIBRARY_PATH_ORIG", "LD_PRELOAD")}
-    command = [_system_program("pkexec"), _system_program("setcap"), "cap_net_raw=eip", str(helper)]
+    authorizer = _packaged_authorizer(helper)
+    if authorizer:
+        command = [_system_program("pkexec"), str(authorizer)]
+    else:
+        command = [_system_program("pkexec"), _system_program("setcap"), "cap_net_raw=eip", str(helper)]
     try:
         code = subprocess.run(command, env=env, capture_output=True, timeout=180, check=False).returncode
     except subprocess.TimeoutExpired:
@@ -299,7 +327,7 @@ def request_capture_permission() -> tuple[str, str]:
         return "cancelled", "No se dio el permiso. Puedes activarlo cuando quieras."
     if code == 0 and file_has_net_raw_cap(helper):
         return "granted", "Medición de tráfico activada."
-    return "failed", f"No se pudo activar. Prueba en una terminal: sudo setcap cap_net_raw=eip '{helper}'"
+    return "failed", "No se pudo activar. Puedes hacerlo en una terminal con este comando:"
 
 
 def get_privilege_status() -> dict[str, object]:
@@ -328,10 +356,10 @@ def get_privilege_status() -> dict[str, object]:
         elif is_admin:
             hint = "Captura L2 activa (root)."
         else:
-            target = find_helper_to_authorize()
+            command = manual_capture_command()
             hint = (
-                f"Para activarla, ejecuta: sudo setcap cap_net_raw=eip '{target}' (permiso CAP_NET_RAW)."
-                if target
+                f"Para activarla, ejecuta: {command} (permiso CAP_NET_RAW)."
+                if command
                 else "Falta el programa lanmon-cap, que recibe el permiso CAP_NET_RAW. Descarga el paquete completo."
             )
     else:
@@ -354,4 +382,5 @@ def get_privilege_status() -> dict[str, object]:
         "can_request_capture": not can_l2 and can_request_capture(),
         "capture_mode": capture_mode,
         "remediation_hint": hint,
+        "manual_command": None if can_l2 else manual_capture_command(),
     }

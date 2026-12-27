@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LAN Monitor
+Comment=Mira qué equipos hay en tu red y cuánto tráfico usan
+Exec=/opt/lanvigia/lanmon-desktop.bin
+Icon=lanvigia
+Terminal=false
+Categories=Network;Monitor;
+Keywords=lanvigia;red;lan;wifi;dispositivos;

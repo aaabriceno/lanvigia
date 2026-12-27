@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+# Al actualizar, dpkg reemplaza lanmon-cap y se perdería el permiso ya concedido.
+if [ "$1" = upgrade ] && getcap /opt/lanvigia/lanmon-cap 2>/dev/null | grep -q cap_net_raw; then
+  touch /opt/lanvigia/.permiso-concedido
+fi

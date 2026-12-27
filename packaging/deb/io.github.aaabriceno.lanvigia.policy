@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>LanVigía</vendor>
+  <vendor_url>https://github.com/aaabriceno/lanvigia</vendor_url>
+  <action id="io.github.aaabriceno.lanvigia.permitir-trafico">
+    <description>Medir el tráfico de la red</description>
+    <message>LAN Monitor necesita tu contraseña para medir el tráfico de la red</message>
+    <icon_name>lanvigia</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/lanvigia/permitir-trafico</annotate>
+  </action>
+</policyconfig>

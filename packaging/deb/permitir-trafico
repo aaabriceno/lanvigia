@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lo ejecuta pkexec como root tras escribir la contraseña. No acepta argumentos.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+exec setcap cap_net_raw=eip /opt/lanvigia/lanmon-cap

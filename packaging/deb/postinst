@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && [ -e /opt/lanvigia/.permiso-concedido ]; then
+  rm -f /opt/lanvigia/.permiso-concedido
+  setcap cap_net_raw=eip /opt/lanvigia/lanmon-cap || true
+fi

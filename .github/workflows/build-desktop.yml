@@ -17,7 +17,9 @@ jobs:
         include:
           - os: ubuntu-24.04
             artifact: lanmon-desktop-linux-x86_64
-            files: paquete/LanVigia-linux-x86_64.tar.gz
+            files: |
+              paquete/LanVigia-linux-amd64.deb
+              paquete/LanVigia-linux-x86_64.tar.gz
           - os: windows-2022
             artifact: lanmon-desktop-windows-x86_64
             files: paquete/LanVigia-windows-x86_64.zip
@@ -58,6 +60,10 @@ jobs:
             cp dist/lanmon-desktop.bin dist/lanmon dist/lanmon-cap packaging/instalar.sh packaging/lanvigia.svg paquete/LanVigia/
             # tar conserva el permiso de ejecución; zip no
             tar -C paquete -czf paquete/LanVigia-linux-x86_64.tar.gz LanVigia
+            packaging/build_deb.sh paquete
+            sudo apt-get update -qq
+            sudo apt-get install -y ./paquete/LanVigia-linux-amd64.deb
+            lanmon --help > /dev/null
           fi
 
       - uses: actions/upload-artifact@v4

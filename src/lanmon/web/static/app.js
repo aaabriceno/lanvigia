@@ -512,6 +512,8 @@
     const box = $("capture-message");
     box.textContent = text || "";
     box.className = text ? (isError ? "form-error" : "form-ok") : "hidden";
+    const command = state.status?.security?.manual_command;
+    if (text && isError && command) box.appendChild(makeCopyPill(command));
   }
 
   async function dismissCaptureDialog() {
@@ -1340,25 +1342,49 @@
       btn.type = "button";
       btn.addEventListener("click", openCaptureDialog);
       secBox.appendChild(btn);
+      if (sec.manual_command) {
+        secBox.appendChild(el("div", "auth-hint", "O hazlo tú en una terminal (clic para copiar):"));
+        secBox.appendChild(makeCopyPill(sec.manual_command));
+      }
     }
+  }
+
+  async function copyText(text) {
+    // Primero el método clásico: en la ventana de escritorio, navigator.clipboard se queda
+    // esperando un permiso que nadie muestra.
+    const box = el("textarea", "copy-source");
+    box.value = text;
+    document.body.appendChild(box);
+    box.select();
+    const copied = document.execCommand("copy");
+    box.remove();
+    if (copied) return true;
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function makeCopyPill(value) {
+    const btn = el("button", "copy-pill", value);
+    btn.type = "button";
+    btn.title = "Copiar al portapapeles";
+    btn.addEventListener("click", async () => {
+      btn.textContent = (await copyText(value)) ? "Copiado" : "No se pudo copiar";
+      setTimeout(() => {
+        btn.textContent = value;
+      }, 900);
+    });
+    return btn;
   }
 
   function makeCopyRow(label, value) {
     const row = el("div", "kv-row");
     row.appendChild(el("span", "muted", label));
     if (value && value !== "—") {
-      const btn = el("button", "copy-pill", value);
-      btn.type = "button";
-      btn.title = "Copiar al portapapeles";
-      btn.addEventListener("click", () => {
-        if (navigator.clipboard) navigator.clipboard.writeText(value).catch(() => {});
-        const prev = btn.textContent;
-        btn.textContent = "Copiado";
-        setTimeout(() => {
-          btn.textContent = prev;
-        }, 700);
-      });
-      row.appendChild(btn);
+      row.appendChild(makeCopyPill(value));
     } else {
       row.appendChild(el("span", "mono", "—"));
     }

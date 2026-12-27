@@ -43,6 +43,18 @@ def test_asks_only_for_the_bundled_helper_and_cleans_the_environment(linux, monk
     assert "LD_LIBRARY_PATH" not in kwargs["env"]
 
 
+def test_package_authorizer_is_used_only_if_nobody_else_can_change_it(linux, monkeypatch):
+    assert p._packaged_authorizer(linux) is None  # fuera de /opt/lanvigia
+    info = SimpleNamespace(st_mode=0o100755, st_uid=0)
+    monkeypatch.setattr(p.Path, "lstat", lambda self: info)
+    packaged = p.Path("/opt/lanvigia/lanmon-cap")
+    assert p._packaged_authorizer(packaged) == p.Path("/opt/lanvigia/permitir-trafico")
+    info.st_uid = 1000
+    assert p._packaged_authorizer(packaged) is None
+    info.st_uid, info.st_mode = 0, 0o100775
+    assert p._packaged_authorizer(packaged) is None
+
+
 @pytest.mark.parametrize("code, expected", [(126, "cancelled"), (127, "failed"), (1, "failed")])
 def test_refusals_are_explained(linux, monkeypatch, code, expected):
     monkeypatch.setattr(p.subprocess, "run", _run_returning(code, []))
@@ -115,6 +127,7 @@ def test_only_one_dialog_at_a_time(tmp_path):
 
 
 if sys.platform == "win32":
+    del test_package_authorizer_is_used_only_if_nobody_else_can_change_it
     del linux, test_asks_only_for_the_bundled_helper_and_cleans_the_environment
     del test_refusals_are_explained, test_not_offered_when_the_kernel_would_block_the_dialog
     del test_window_keeps_the_ability_to_ask

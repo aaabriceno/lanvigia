@@ -198,6 +198,7 @@ class DesktopApp:
                         width=1280,
                         height=820,
                         min_size=(960, 640),
+                        text_select=True,
                         background_color="#e9ecf1" if self.manager.settings.load()["theme"] == "light" else "#111316",
                     )
                     self.manager.choose_save_path = lambda name: _ask_save_path(window, name)

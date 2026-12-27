@@ -990,6 +990,8 @@ body {
   padding: 3px 8px;
   border-radius: 2px;
   cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .copy-pill:hover {
@@ -1506,4 +1508,10 @@ body {
 
 .capture-card ul {
   padding-left: 20px;
+}
+
+.copy-source {
+  position: fixed;
+  top: 0;
+  opacity: 0;
 }

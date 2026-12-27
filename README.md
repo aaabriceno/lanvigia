@@ -17,7 +17,8 @@ Aplicación de escritorio y terminal para el monitoreo de la red local: descubre
 
 Descarga el paquete de tu sistema desde **Releases**.
 
-- **Linux:** descomprímelo y ejecuta `./instalar.sh` en una terminal. Después abre **LAN Monitor** desde el menú de aplicaciones. `./instalar.sh --quitar` lo desinstala.
+- **Ubuntu 24.04, Debian 13 o posteriores:** abre `LanVigia-linux-amd64.deb` con doble clic e instálalo, o usa `sudo apt install ./LanVigia-linux-amd64.deb`. Después busca **LAN Monitor** en tus aplicaciones. Se desinstala con `sudo apt remove lanvigia`.
+- **Otras distribuciones:** descomprime `LanVigia-linux-x86_64.tar.gz` y ejecuta `./instalar.sh`; `./instalar.sh --quitar` lo desinstala.
 - **Windows:** descomprímelo y haz doble clic en `lanmon-desktop.exe`. Windows puede avisar de que no reconoce al editor, porque el programa no está firmado.
 
 El paquete también incluye la versión de terminal: `lanmon` en Linux y `lanmon.exe` en Windows.
@@ -119,7 +120,7 @@ Descarga solo desde las **Releases** de este repositorio. Cada una incluye `SHA2
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS.txt
-gh attestation verify LanVigia-linux-x86_64.tar.gz --repo aaabriceno/lanvigia
+gh attestation verify LanVigia-linux-amd64.deb --repo aaabriceno/lanvigia
 ```
 
 Las copias modificadas por otras personas no tendrán esa firma.
