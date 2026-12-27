@@ -3,6 +3,7 @@ name = "lanmon"
 version = "0.1.0"
 description = "Monitor de red local: descubrimiento, tracking y tráfico de dispositivos"
 requires-python = ">=3.10"
+license = { text = "MIT" }
 dependencies = [
     "scapy>=2.5",
     "psutil>=5.9",

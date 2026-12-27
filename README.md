@@ -110,3 +110,7 @@ En desarrollo activo. Ver el [plan de implementación](docs/superpowers/plans/20
 
 - [Spec de diseño](docs/superpowers/specs/2026-08-11-lan-monitor-design.md) — arquitectura, módulos, decisiones y su justificación.
 - [Plan de implementación](docs/superpowers/plans/2026-08-11-lan-monitor-v1.md) — tareas paso a paso con TDD.
+
+## Licencia
+
+[MIT](LICENSE): puedes usar, modificar y compartir el código si conservas el aviso de autoría.
