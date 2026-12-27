@@ -19,7 +19,8 @@ Descarga el paquete de tu sistema desde **Releases**.
 
 - **Ubuntu 24.04, Debian 13 o posteriores:** abre `LanVigia-linux-amd64.deb` con doble clic e instálalo, o usa `sudo apt install ./LanVigia-linux-amd64.deb`. Después busca **LAN Monitor** en tus aplicaciones. Se desinstala con `sudo apt remove lanvigia`.
 - **Otras distribuciones:** descomprime `LanVigia-linux-x86_64.tar.gz` y ejecuta `./instalar.sh`; `./instalar.sh --quitar` lo desinstala.
-- **Windows:** descomprímelo y haz doble clic en `lanmon-desktop.exe`. Windows puede avisar de que no reconoce al editor, porque el programa no está firmado.
+- **Windows 10 u 11:** haz doble clic en `LanVigia-windows-setup.exe`. Se instala solo para tu usuario y queda en el menú Inicio; se desinstala desde Configuración > Aplicaciones. Windows puede avisar de que no reconoce al editor, porque el programa no está firmado.
+- **Windows sin instalar:** descomprime `LanVigia-windows-x86_64.zip` y abre `lanmon-desktop.exe`.
 
 El paquete también incluye la versión de terminal: `lanmon` en Linux y `lanmon.exe` en Windows.
 
@@ -125,7 +126,7 @@ gh attestation verify LanVigia-linux-amd64.deb --repo aaabriceno/lanvigia
 
 Las copias modificadas por otras personas no tendrán esa firma.
 
-Los `.exe` todavía no llevan certificado de Windows, así que SmartScreen puede mostrar «Windows protegió su PC». Comprueba primero el archivo como se indica arriba; en Windows, la suma se obtiene con `Get-FileHash LanVigia-windows-x86_64.zip`.
+Los `.exe` todavía no llevan certificado de Windows, así que SmartScreen puede mostrar «Windows protegió su PC». Comprueba primero el archivo como se indica arriba; en Windows, la suma se obtiene con `Get-FileHash LanVigia-windows-setup.exe`.
 
 ## Uso responsable
 

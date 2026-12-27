@@ -22,7 +22,9 @@ jobs:
               paquete/LanVigia-linux-x86_64.tar.gz
           - os: windows-2022
             artifact: lanmon-desktop-windows-x86_64
-            files: paquete/LanVigia-windows-x86_64.zip
+            files: |
+              paquete/LanVigia-windows-setup.exe
+              paquete/LanVigia-windows-x86_64.zip
 
     runs-on: ${{ matrix.os }}
 
@@ -65,6 +67,23 @@ jobs:
             sudo apt-get install -y ./paquete/LanVigia-linux-amd64.deb
             lanmon --help > /dev/null
           fi
+
+      - name: Build and test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp packaging\windows-installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item dist\LanVigia-windows-setup.exe paquete\
+          $app = "$env:LOCALAPPDATA\Programs\LanVigia"
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\LAN Monitor.lnk"
+          Start-Process -Wait paquete\LanVigia-windows-setup.exe "/VERYSILENT /SUPPRESSMSGBOXES"
+          if (-not (Test-Path $menu)) { throw "Falta el acceso en el menú Inicio" }
+          & "$app\lanmon.exe" --help | Out-Null
+          if ($LASTEXITCODE) { throw "El programa instalado no arranca" }
+          Start-Process -Wait "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES"
+          Start-Sleep 3
+          if (Test-Path $menu) { throw "La desinstalación dejó el acceso del menú" }
 
       - uses: actions/upload-artifact@v4
         with:
