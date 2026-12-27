@@ -5,11 +5,20 @@ import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Optional
 
 from lanmon.core.event_bus import EventBus
 from lanmon.security.audit_log import AuditLogger
 from lanmon.traffic.analyzer import TrafficAnalyzer
+from lanmon.traffic.frames import (
+    PROTO_ICMP,
+    PROTO_TCP,
+    PROTO_UDP,
+    ArpFrame,
+    parse_dns_question,
+    parse_frame,
+)
 
 try:
     from scapy.all import sniff as scapy_sniff
@@ -89,6 +98,7 @@ class TrafficStats:
         )
 
 
+@lru_cache(maxsize=8192)
 def _is_broadcast_or_multicast(dst_ip: str, dst_mac: Optional[str] = None) -> bool:
     if dst_mac and dst_mac.lower() == "ff:ff:ff:ff:ff:ff":
         return True
@@ -103,58 +113,47 @@ def _is_broadcast_or_multicast(dst_ip: str, dst_mac: Optional[str] = None) -> bo
     return False
 
 
-def _is_connection_attempt(packet: Any, src_port: Optional[int], dst_port: Optional[int]) -> bool:
+def _is_connection_attempt(
+    proto: int, src_port: Optional[int], dst_port: Optional[int], tcp_flags: int
+) -> bool:
     """Determina si el paquete inicia una conexión (evita falsos port_scan en respuestas).
 
-    Para TCP exige bandera SYN sin ACK (descarta SYN+ACK, ACK, RST y tráfico de retorno
-    hacia puertos efímeros). Para UDP descarta respuestas desde puertos de servicio
-    conocidos hacia puertos efímeros locales (>= 1024).
+    En TCP cuenta el SYN sin ACK. También los paquetes sin SYN, ACK ni RST: un equipo normal
+    nunca los envía, pero sí los escaneos FIN, NULL y Xmas. En UDP descarta respuestas desde
+    puertos de servicio conocidos hacia puertos efímeros (>= 1024).
     """
-    if TCP is not None and packet.haslayer(TCP):
-        flags = getattr(packet[TCP], "flags", None)
-        if flags is None:
-            return False
-        flags_int = int(flags)
-        has_syn = bool(flags_int & 0x02)
-        has_ack = bool(flags_int & 0x10)
-        return has_syn and not has_ack
-
-    if UDP is not None and packet.haslayer(UDP):
-        if src_port in _WELL_KNOWN_UDP_PORTS and dst_port is not None and dst_port >= 1024:
-            return False
-        return dst_port is not None
-
+    if dst_port is None:
+        return False
+    if proto == PROTO_TCP:
+        ack_or_rst = tcp_flags & 0x14
+        return not ack_or_rst
+    if proto == PROTO_UDP:
+        return not (src_port in _WELL_KNOWN_UDP_PORTS and dst_port >= 1024)
     return False
 
 
-def classify_packet_protocol(packet: Any) -> tuple[str, Optional[int], Optional[int]]:
-    """Clasifica el protocolo L4/L7 de un paquete de forma segura.
+def _protocol_name(proto: int, src_port: Optional[int], dst_port: Optional[int]) -> str:
+    if proto == PROTO_ICMP:
+        return "ICMP"
+    if src_port is None or dst_port is None:
+        return "Other"
+    names, other = (
+        (_WELL_KNOWN_TCP_PORTS, "TCP-Other") if proto == PROTO_TCP else (_WELL_KNOWN_UDP_PORTS, "UDP-Other")
+    )
+    return names.get(dst_port) or names.get(src_port) or other
 
-    Returns:
-        Tupla (protocol_name, src_port, dst_port).
-    """
+
+def _read_l4(packet: Any) -> tuple[int, Optional[int], Optional[int], int]:
+    """Lee (protocolo, puerto origen, puerto destino, flags TCP) de un paquete de Scapy."""
     if TCP is not None and packet.haslayer(TCP):
         tcp = packet[TCP]
-        sport = int(tcp.sport) if tcp.sport is not None else None
-        dport = int(tcp.dport) if tcp.dport is not None else None
-        for port in (dport, sport):
-            if port in _WELL_KNOWN_TCP_PORTS:
-                return _WELL_KNOWN_TCP_PORTS[port], sport, dport
-        return "TCP-Other", sport, dport
-
+        return PROTO_TCP, int(tcp.sport), int(tcp.dport), int(tcp.flags)
     if UDP is not None and packet.haslayer(UDP):
         udp = packet[UDP]
-        sport = int(udp.sport) if udp.sport is not None else None
-        dport = int(udp.dport) if udp.dport is not None else None
-        for port in (dport, sport):
-            if port in _WELL_KNOWN_UDP_PORTS:
-                return _WELL_KNOWN_UDP_PORTS[port], sport, dport
-        return "UDP-Other", sport, dport
-
+        return PROTO_UDP, int(udp.sport), int(udp.dport), 0
     if ICMP is not None and packet.haslayer(ICMP):
-        return "ICMP", None, None
-
-    return "Other", None, None
+        return PROTO_ICMP, None, None, 0
+    return -1, None, None, 0
 
 
 class Sniffer:
@@ -185,8 +184,11 @@ class Sniffer:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._helper_proc: Optional[subprocess.Popen[bytes]] = None
+        self._is_monitored_ip = lru_cache(maxsize=8192)(self._check_monitored_ip)
+        # motivo -> (última vez que se escribió, cuántos se omitieron desde entonces)
+        self._malformed: dict[str, tuple[float, int]] = {}
 
-    def _is_monitored_ip(self, ip: str) -> bool:
+    def _check_monitored_ip(self, ip: str) -> bool:
         if not self._monitored_networks:
             return True
         try:
@@ -196,8 +198,18 @@ class Sniffer:
             return False
 
     def _log_malformed(self, reason: str) -> None:
-        if self._audit_logger is not None:
-            self._audit_logger.log("malformed_packet_discarded", reason=reason)
+        """Como mucho una línea por minuto y motivo: cualquiera en la red puede provocarlas."""
+        if self._audit_logger is None:
+            return
+        now = time.monotonic()
+        last, skipped = self._malformed.get(reason, (float("-inf"), 0))
+        if now - last < 60.0:
+            self._malformed[reason] = (last, skipped + 1)
+            return
+        if len(self._malformed) > 100:
+            self._malformed.clear()
+        self._malformed[reason] = (now, 0)
+        self._audit_logger.log("malformed_packet_discarded", reason=reason, skipped=skipped)
 
     def _process_packet(self, packet: Any) -> None:
         """Callback por cada paquete capturado. Protegido contra paquetes malformados."""
@@ -209,8 +221,11 @@ class Sniffer:
                 arp_layer = packet[ARP]
                 psrc = getattr(arp_layer, "psrc", None)
                 hwsrc = getattr(arp_layer, "hwsrc", None)
-                if psrc and hwsrc and self._analyzer is not None:
-                    self._analyzer.observe_arp(str(psrc), str(hwsrc), timestamp=now)
+                if psrc and hwsrc:
+                    is_request = int(arp_layer.op) == 1
+                    self._record_arp(
+                        ArpFrame(is_request, str(hwsrc), str(psrc), str(arp_layer.pdst)), now
+                    )
                 if IP is None or not packet.haslayer(IP):
                     return
         except (IndexError, AttributeError, TypeError, ValueError) as exc:
@@ -238,11 +253,10 @@ class Sniffer:
 
         # 3. Capa L4 / Protocolo y detección de intento de conexión
         try:
-            protocol, src_port, dst_port = classify_packet_protocol(packet)
-            conn_attempt = _is_connection_attempt(packet, src_port, dst_port)
+            proto, src_port, dst_port, tcp_flags = _read_l4(packet)
         except (IndexError, AttributeError, TypeError, ValueError) as exc:
             self._log_malformed(f"l4_parse_error: {exc}")
-            protocol, dst_port, conn_attempt = "Other", None, False
+            proto, src_port, dst_port, tcp_flags = -1, None, None, 0
 
         # 4. Capa L2 destino (para detectar broadcast)
         dst_mac: Optional[str] = None
@@ -268,7 +282,55 @@ class Sniffer:
         except (IndexError, AttributeError, TypeError, ValueError) as exc:
             self._log_malformed(f"dns_parse_error: {exc}")
 
-        # 6. Actualizar estadísticas protegidas por Lock
+        dns = (dns_domain, dns_qtype or "") if dns_domain else None
+        self._record_ip(src_ip, dst_ip, dst_mac, pkt_len, ttl, proto, src_port, dst_port, tcp_flags, dns, now)
+
+    def _process_frame(self, frame: bytes) -> None:
+        """Igual que `_process_packet`, pero lee los bytes sin pasar por Scapy."""
+        now = time.time()
+        try:
+            parsed = parse_frame(frame)
+        except ValueError as exc:
+            self._log_malformed(str(exc))
+            return
+        if parsed is None:  # IPv6 y otros: normales, todavía no se miden
+            return
+        if isinstance(parsed, ArpFrame):
+            self._record_arp(parsed, now)
+            return
+        dns = None
+        if parsed.proto == PROTO_UDP and (
+            parsed.dst_port in (53, 5353) or parsed.src_port in (53, 5353)
+        ):
+            dns = parse_dns_question(parsed.payload)
+        self._record_ip(
+            parsed.src_ip, parsed.dst_ip, parsed.dst_mac, parsed.length, parsed.ttl,
+            parsed.proto, parsed.src_port, parsed.dst_port, parsed.tcp_flags, dns, now,
+        )
+
+    def _record_arp(self, arp: ArpFrame, now: float) -> None:
+        if self._analyzer is None:
+            return
+        self._analyzer.observe_arp(arp.sender_ip, arp.sender_mac, timestamp=now)
+        if arp.is_request:
+            self._analyzer.observe_arp_request(arp.sender_ip, arp.sender_mac, arp.target_ip, timestamp=now)
+
+    def _record_ip(
+        self,
+        src_ip: str,
+        dst_ip: str,
+        dst_mac: Optional[str],
+        pkt_len: int,
+        ttl: Optional[int],
+        proto: int,
+        src_port: Optional[int],
+        dst_port: Optional[int],
+        tcp_flags: int,
+        dns: Optional[tuple[str, str]],
+        now: float,
+    ) -> None:
+        """Suma el paquete a las estadísticas y lo pasa al analizador."""
+        protocol = _protocol_name(proto, src_port, dst_port)
         track_src = self._is_monitored_ip(src_ip)
         track_dst = self._is_monitored_ip(dst_ip)
 
@@ -289,27 +351,20 @@ class Sniffer:
                 d.protocols[protocol] = d.protocols.get(protocol, 0) + pkt_len
                 d.peers[src_ip] = d.peers.get(src_ip, 0) + pkt_len
 
-            if dns_domain and track_src:
+            if dns and dns[0] and track_src:
                 self._dns_queries.append(
-                    {
-                        "src_ip": src_ip,
-                        "domain": dns_domain,
-                        "query_type": dns_qtype,
-                        "timestamp": now,
-                    }
+                    {"src_ip": src_ip, "domain": dns[0], "query_type": dns[1], "timestamp": now}
                 )
 
-        # 7. Notificar al analizador de patrones en tiempo real
         if self._analyzer is not None:
-            is_bcast = _is_broadcast_or_multicast(dst_ip, dst_mac)
             self._analyzer.observe_packet(
                 src_ip=src_ip,
                 dst_ip=dst_ip,
                 dst_port=dst_port,
                 protocol=protocol,
-                is_broadcast=is_bcast,
+                is_broadcast=_is_broadcast_or_multicast(dst_ip, dst_mac),
                 timestamp=now,
-                is_connection_attempt=conn_attempt,
+                is_connection_attempt=_is_connection_attempt(proto, src_port, dst_port, tcp_flags),
             )
 
     def get_stats(self, reset: bool = False) -> dict[str, TrafficStats]:
@@ -329,7 +384,7 @@ class Sniffer:
             return queries
 
     def _run_helper_sniff(self) -> None:
-        if not self.helper_path or not self.interface or Ether is None:
+        if not self.helper_path or not self.interface:
             return
         proc: Optional[subprocess.Popen[bytes]] = None
         try:
@@ -354,8 +409,7 @@ class Sniffer:
                 if len(frame) < frame_len:
                     break
                 try:
-                    pkt = Ether(frame)
-                    self._process_packet(pkt)
+                    self._process_frame(frame)
                 except Exception as exc:
                     self._log_malformed(str(exc))
         except Exception as exc:

@@ -24,3 +24,13 @@ test("nombre visible", () => {
   assert.equal(L.deviceName({ display_name: "1.1.1.1", ip: "1.1.1.1" }), "Sin nombre");
   assert.equal(L.deviceName({ display_name: "Private/Randomized MAC", ip: "1.1.1.1" }), "Sin nombre");
 });
+
+test("duración de las alertas", () => {
+  assert.equal(L.duration(42), "42 s");
+  assert.equal(L.duration(600), "10 min");
+  assert.equal(L.duration(7500), "2 h 5 min");
+  assert.equal(L.duration(3600), "1 h");
+  assert.equal(L.alertSpan({ timestamp: 700, metrics: { started_at: 100 } }), "Duró 10 min");
+  assert.equal(L.alertSpan({ timestamp: 700, metrics: { started_at: 700 } }), "");
+  assert.equal(L.alertSpan({ timestamp: 700 }), "");
+});

@@ -1,6 +1,8 @@
 import socket
 from concurrent.futures import ThreadPoolExecutor
 
+from lanmon.own_probes import PROBES
+
 # Puertos que revisa el análisis bajo demanda, con un nombre comprensible.
 SERVICE_NAMES: dict[int, str] = {
     21: "Transferencia de archivos (FTP)",
@@ -80,6 +82,7 @@ def scan_ports(
     def _is_open(port: int) -> bool:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
+            PROBES.note(ip, port)
             try:
                 return sock.connect_ex((ip, port)) == 0
             except OSError:

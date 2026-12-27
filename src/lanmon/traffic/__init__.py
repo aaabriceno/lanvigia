@@ -5,7 +5,7 @@ from lanmon.traffic.analyzer import (
     TrafficAnalyzer,
     TrafficPatternSummary,
 )
-from lanmon.traffic.sniffer import Sniffer, TrafficStats, classify_packet_protocol
+from lanmon.traffic.sniffer import Sniffer, TrafficStats
 
 __all__ = [
     "AlertType",
@@ -15,5 +15,4 @@ __all__ = [
     "TrafficAnalyzer",
     "TrafficPatternSummary",
     "TrafficStats",
-    "classify_packet_protocol",
 ]

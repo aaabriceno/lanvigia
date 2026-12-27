@@ -39,6 +39,9 @@ _MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("tx_packets", "INTEGER NOT NULL DEFAULT 0"),
         ("protocols_json", "TEXT"),
     ],
+    "anomalies": [
+        ("alert_key", "TEXT"),
+    ],
 }
 
 
@@ -85,6 +88,8 @@ class Database:
             for col_name, col_def in columns:
                 if col_name not in existing:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+        # Va aquí y no en schema.sql: en una base antigua la columna aún no existe allí.
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_anomalies_key ON anomalies (alert_key)")
 
     def save_snapshot(self, devices: list[dict[str, Any]]) -> None:
         """Guarda o actualiza el estado actual de los dispositivos detectados."""
@@ -361,18 +366,31 @@ class Database:
         description: str,
         timestamp: float,
         metrics: Optional[dict[str, Any]] = None,
+        alert_key: Optional[str] = None,
     ) -> None:
-        """Persiste una anomalía o patrón sospechoso detectado en la red."""
+        """Persiste una anomalía. Si ya existe una con la misma clave, la actualiza."""
         metrics_json = json.dumps(metrics) if metrics is not None else None
 
         def _op() -> None:
+            if alert_key is not None:
+                cursor = self._conn.execute(
+                    """
+                    UPDATE anomalies SET severity = ?, source_mac = COALESCE(?, source_mac),
+                        description = ?, metrics_json = ?, timestamp = ?
+                    WHERE alert_key = ?
+                    """,
+                    (severity, source_mac, description, metrics_json, timestamp, alert_key),
+                )
+                if cursor.rowcount > 0:
+                    self._conn.commit()
+                    return
             self._conn.execute(
                 """
                 INSERT INTO anomalies (
                     alert_type, severity, source_ip, source_mac,
-                    description, metrics_json, timestamp
+                    description, metrics_json, timestamp, alert_key
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     alert_type,
@@ -382,6 +400,7 @@ class Database:
                     description,
                     metrics_json,
                     timestamp,
+                    alert_key,
                 ),
             )
             self._conn.commit()
@@ -414,6 +433,17 @@ class Database:
             return [dict(row) for row in rows]
 
         return self._run_with_retry(_op)
+
+    def count_anomalies(self, exclude_types: tuple[str, ...] = ()) -> int:
+        """Total de alertas guardadas, sin el límite de `get_anomalies`."""
+        where_sql = f"WHERE alert_type NOT IN ({', '.join('?' * len(exclude_types))})" if exclude_types else ""
+        return self._count(f"SELECT COUNT(*) FROM anomalies {where_sql}", exclude_types)
+
+    def count_events(self) -> int:
+        return self._count("SELECT COUNT(*) FROM events")
+
+    def _count(self, sql: str, params: tuple[Any, ...] = ()) -> int:
+        return self._run_with_retry(lambda: int(self._conn.execute(sql, params).fetchone()[0]))
 
     def log_dns_queries(self, queries: list[dict[str, Any]]) -> None:
         """Registra consultas DNS observadas pasivamente."""

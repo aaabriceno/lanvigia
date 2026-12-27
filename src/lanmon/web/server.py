@@ -716,7 +716,8 @@ class LanMonitorSessionManager:
             )
 
             events = db.get_recent_events(limit=60)
-            alerts = db.get_anomalies(limit=60, exclude_types=tuple(self.settings.load()["muted_alerts"]))
+            muted = tuple(self.settings.load()["muted_alerts"])
+            alerts = db.get_anomalies(limit=60, exclude_types=muted)
             for alert in alerts:
                 if isinstance(alert.get("metrics_json"), str):
                     try:
@@ -747,6 +748,9 @@ class LanMonitorSessionManager:
                 "summary": summary_dict,
                 "events": events,
                 "alerts": alerts,
+                # Las listas llevan solo lo más reciente; los contadores, todo.
+                "event_total": db.count_events(),
+                "alert_total": db.count_anomalies(exclude_types=muted),
                 "dns_queries": dns_queries,
                 "traffic_history": traffic_history,
             }

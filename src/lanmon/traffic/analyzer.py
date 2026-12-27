@@ -2,13 +2,22 @@ import math
 import threading
 import time
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Optional
 
 from lanmon.core.event_bus import EventBus
+from lanmon.own_probes import OwnProbes
+from lanmon.traffic.scan_detector import ScanDetector, ScanEpisode
 
 AlertType = Literal["port_scan", "traffic_spike", "arp_spoofing", "broadcast_storm", "beaconing"]
 Severity = Literal["low", "medium", "high", "critical"]
+
+# Repeticiones del mismo aviso separadas por menos de esto actualizan el aviso anterior.
+_GROUP_GAP = 600.0
+_CLEANUP_EVERY = 60.0
+_FLOW_IDLE = 3600.0
+_MAX_FLOWS = 20_000
+_MAX_ALERTS = 500
 
 
 @dataclass(frozen=True)
@@ -21,6 +30,16 @@ class AnomalyAlert:
     description: str
     timestamp: float
     metrics: dict[str, Any] = field(default_factory=dict)
+    # Un aviso con la misma clave reemplaza al anterior en vez de repetirse.
+    alert_key: str = ""
+
+
+@dataclass
+class _AlertGroup:
+    key: str
+    started_at: float
+    last_seen: float
+    occurrences: int = 0
 
 
 @dataclass
@@ -54,12 +73,11 @@ class TrafficAnalyzer:
         beaconing_min_events: int = 6,
         beaconing_max_cv: float = 0.15,
         alert_cooldown_seconds: float = 60.0,
-        suppress_scan_for_ips: Optional[set[str]] = None,
+        arp_scan_threshold: int = 40,
+        own_ips: Optional[set[str]] = None,
+        own_probes: Optional[OwnProbes] = None,
     ):
         self._event_bus = event_bus
-        self._scan_window = scan_window_seconds
-        self._port_scan_threshold = port_scan_threshold
-        self._host_scan_threshold = host_scan_threshold
         self._storm_window = storm_window_seconds
         self._broadcast_storm_threshold = broadcast_storm_threshold
         self._spike_multiplier = spike_multiplier
@@ -68,11 +86,16 @@ class TrafficAnalyzer:
         self._beaconing_min_events = beaconing_min_events
         self._beaconing_max_cv = beaconing_max_cv
         self._alert_cooldown = alert_cooldown_seconds
-        self._suppress_scan_for_ips: set[str] = set(suppress_scan_for_ips or ())
+        self._own_ips: set[str] = set(own_ips or ())
+        self._own_probes = own_probes
+        self._scans = ScanDetector(
+            window=scan_window_seconds,
+            port_threshold=port_scan_threshold,
+            host_threshold=host_scan_threshold,
+            arp_threshold=arp_scan_threshold,
+        )
 
         self._lock = threading.Lock()
-        # src_ip -> deque[(timestamp, dst_ip, dst_port)]
-        self._port_history: dict[str, deque[tuple[float, str, Optional[int]]]] = defaultdict(deque)
         # timestamps de paquetes broadcast/multicast
         self._broadcast_timestamps: deque[float] = deque()
         # ip -> mac conocida por ARP
@@ -85,22 +108,95 @@ class TrafficAnalyzer:
         )
         # (alert_type, source_key) -> last_alert_timestamp
         self._last_alert_ts: dict[tuple[str, str], float] = {}
-        self._alerts: deque[AnomalyAlert] = deque(maxlen=500)
-        self._pending_alerts: deque[AnomalyAlert] = deque(maxlen=500)
+        # (alert_type, source_key) -> aviso que se está repitiendo
+        self._groups: dict[tuple[str, str], _AlertGroup] = {}
+        # clave -> aviso, del más antiguo al más reciente
+        self._alerts: dict[str, AnomalyAlert] = {}
+        self._pending_alerts: dict[str, AnomalyAlert] = {}
+        self._last_cleanup: Optional[float] = None
 
-    def _should_emit(self, alert_type: str, source_key: str, now: float) -> bool:
+    def add_own_ips(self, ips: set[str]) -> None:
+        """Añade direcciones de este equipo, que pueden cambiar mientras la app está abierta."""
+        with self._lock:
+            self._own_ips |= ips
+
+    def _open_group(
+        self, alert_type: str, source_key: str, now: float, gap: float = _GROUP_GAP
+    ) -> Optional[_AlertGroup]:
+        """Devuelve el grupo del aviso, o None si se emitió hace muy poco."""
         last = self._last_alert_ts.get((alert_type, source_key))
         if last is not None and (now - last) < self._alert_cooldown:
-            return False
+            return None
         self._last_alert_ts[(alert_type, source_key)] = now
-        return True
+        group = self._groups.get((alert_type, source_key))
+        if group is None or now - group.last_seen > gap:
+            group = _AlertGroup(f"{alert_type}:{source_key}:{now:.3f}", now, now)
+            self._groups[(alert_type, source_key)] = group
+        group.last_seen = now
+        group.occurrences += 1
+        return group
 
-    def _record_alert(self, alert: AnomalyAlert) -> AnomalyAlert:
-        self._alerts.append(alert)
-        self._pending_alerts.append(alert)
-        if self._event_bus is not None:
+    def _record_alert(self, alert: AnomalyAlert, group: Optional[_AlertGroup] = None) -> AnomalyAlert:
+        if group is not None:
+            alert = replace(
+                alert,
+                alert_key=group.key,
+                metrics={**alert.metrics, "started_at": group.started_at, "occurrences": group.occurrences},
+            )
+        is_new = self._alerts.pop(alert.alert_key, None) is None
+        self._alerts[alert.alert_key] = alert
+        self._pending_alerts[alert.alert_key] = alert
+        for store in (self._alerts, self._pending_alerts):
+            if len(store) > _MAX_ALERTS:
+                del store[next(iter(store))]
+        if is_new and self._event_bus is not None:
             self._event_bus.publish("anomaly.detected", alert, timestamp=alert.timestamp)
         return alert
+
+    def _record_scan(self, episode: ScanEpisode) -> AnomalyAlert:
+        ports, hosts = len(episode.ports), len(episode.hosts)
+        duration = max(0.0, episode.last_seen - episode.started_at)
+        is_own = episode.source_ip in self._own_ips
+        origin = f"este equipo ({episode.source_ip})" if is_own else episode.source_ip
+        where = next(iter(episode.hosts)) if hosts == 1 else f"{hosts} direcciones"
+        what = f"{ports} {'puerto' if ports == 1 else 'puertos'} en {where}" if ports else f"{where} consultadas"
+        return self._record_alert(
+            AnomalyAlert(
+                alert_type="port_scan",
+                severity="high",
+                source_ip=episode.source_ip,
+                source_mac=self._arp_table.get(episode.source_ip),
+                description=f"Escaneo de red desde {origin}: {what}",
+                timestamp=episode.last_seen,
+                metrics={
+                    "distinct_ports": ports,
+                    "distinct_hosts": hosts,
+                    "started_at": episode.started_at,
+                    "duration_s": round(duration, 1),
+                    "is_own": is_own,
+                },
+                alert_key=episode.key,
+            )
+        )
+
+    def _cleanup(self, now: float) -> None:
+        """Libera lo que ya no hace falta; sin esto la memoria crece con cada escaneo."""
+        too_many = len(self._flow_timestamps) > _MAX_FLOWS
+        if self._last_cleanup is None:
+            self._last_cleanup = now
+        if not too_many and now - self._last_cleanup < _CLEANUP_EVERY:
+            return
+        self._last_cleanup = now
+        flows = [(k, v) for k, v in self._flow_timestamps.items() if v and now - v[-1] <= _FLOW_IDLE]
+        if too_many:
+            flows = sorted(flows, key=lambda kv: kv[1][-1])[-_MAX_FLOWS // 2:]
+        self._flow_timestamps.clear()
+        self._flow_timestamps.update(flows)
+        self._last_alert_ts = {
+            k: ts for k, ts in self._last_alert_ts.items() if now - ts < self._alert_cooldown
+        }
+        self._groups = {k: g for k, g in self._groups.items() if now - g.last_seen <= 86_400}
+        self._scans.cleanup(now)
 
     def observe_arp(
         self,
@@ -109,7 +205,8 @@ class TrafficAnalyzer:
         timestamp: Optional[float] = None,
     ) -> Optional[AnomalyAlert]:
         """Inspecciona asociaciones ARP para detectar conflictos o ARP spoofing."""
-        if not ip or not mac:
+        # 0.0.0.0 lo usa cualquier equipo que aún no tiene dirección: no es una suplantación.
+        if not ip or not mac or ip == "0.0.0.0":
             return None
         now = time.time() if timestamp is None else timestamp
         norm_mac = mac.lower()
@@ -121,7 +218,9 @@ class TrafficAnalyzer:
                 return None
 
             if known_mac != norm_mac:
-                if not self._should_emit("arp_spoofing", ip, now):
+                pair = "|".join(sorted((known_mac, norm_mac)))
+                group = self._open_group("arp_spoofing", f"{ip}|{pair}", now)
+                if group is None:
                     self._arp_table[ip] = norm_mac
                     return None
                 alert = AnomalyAlert(
@@ -137,8 +236,27 @@ class TrafficAnalyzer:
                     metrics={"previous_mac": known_mac, "new_mac": norm_mac},
                 )
                 self._arp_table[ip] = norm_mac
-                return self._record_alert(alert)
+                return self._record_alert(alert, group)
         return None
+
+    def observe_arp_request(
+        self,
+        ip: str,
+        mac: str,
+        target_ip: str,
+        timestamp: Optional[float] = None,
+    ) -> Optional[AnomalyAlert]:
+        """Detecta a quien pregunta por muchas direcciones, como hace `nmap -sn`."""
+        if not ip or ip in ("0.0.0.0", target_ip):
+            return None
+        now = time.time() if timestamp is None else timestamp
+        with self._lock:
+            if ip in self._own_ips and self._own_probes is not None and self._own_probes.take_arp(target_ip):
+                return None
+            self._cleanup(now)
+            self._arp_table.setdefault(ip, mac.lower())
+            episode = self._scans.observe_arp_request(ip, target_ip, now)
+            return self._record_scan(episode) if episode is not None else None
 
     def observe_packet(
         self,
@@ -155,6 +273,8 @@ class TrafficAnalyzer:
         generated: list[AnomalyAlert] = []
 
         with self._lock:
+            self._cleanup(now)
+
             # 1. Detección de tormenta Broadcast / Multicast
             if is_broadcast:
                 self._broadcast_timestamps.append(now)
@@ -163,8 +283,8 @@ class TrafficAnalyzer:
                     self._broadcast_timestamps.popleft()
 
                 count = len(self._broadcast_timestamps)
-                if count >= self._broadcast_storm_threshold and self._should_emit(
-                    "broadcast_storm", src_ip, now
+                if count >= self._broadcast_storm_threshold and (
+                    group := self._open_group("broadcast_storm", src_ip, now)
                 ):
                     generated.append(
                         self._record_alert(
@@ -179,60 +299,33 @@ class TrafficAnalyzer:
                                 ),
                                 timestamp=now,
                                 metrics={"packet_count": count, "window_s": self._storm_window},
-                            )
+                            ),
+                            group,
                         )
                     )
 
-            # 2. Detección de Port Scanning (solo paquetes iniciadores de conexión)
-            if (
-                is_connection_attempt
-                and src_ip not in self._suppress_scan_for_ips
-                and (dst_port is not None or dst_ip)
-            ):
-                hist = self._port_history[src_ip]
-                hist.append((now, dst_ip, dst_port))
-                cutoff = now - self._scan_window
-                while hist and hist[0][0] < cutoff:
-                    hist.popleft()
-
-                distinct_ports = {p for _, _, p in hist if p is not None}
-                distinct_hosts = {d for _, d, _ in hist if d}
-
-                if (
-                    len(distinct_ports) >= self._port_scan_threshold
-                    or len(distinct_hosts) >= self._host_scan_threshold
-                ) and self._should_emit("port_scan", src_ip, now):
-                    generated.append(
-                        self._record_alert(
-                            AnomalyAlert(
-                                alert_type="port_scan",
-                                severity="high",
-                                source_ip=src_ip,
-                                source_mac=self._arp_table.get(src_ip),
-                                description=(
-                                    f"Posible escaneo de red desde {src_ip}: "
-                                    f"{len(distinct_ports)} puertos y {len(distinct_hosts)} destinos "
-                                    f"en {self._scan_window:.0f}s"
-                                ),
-                                timestamp=now,
-                                metrics={
-                                    "distinct_ports": len(distinct_ports),
-                                    "distinct_hosts": len(distinct_hosts),
-                                    "window_s": self._scan_window,
-                                },
-                            )
-                        )
-                    )
+            # 2. Detección de escaneos (solo paquetes que inician una conexión)
+            if is_connection_attempt and not is_broadcast and dst_ip:
+                own = (
+                    src_ip in self._own_ips
+                    and self._own_probes is not None
+                    and dst_port is not None
+                    and self._own_probes.is_own(dst_ip, dst_port)
+                )
+                episode = None if own else self._scans.observe_probe(src_ip, dst_ip, dst_port, now)
+                if episode is not None:
+                    generated.append(self._record_scan(episode))
 
             # 3. Detección de Beaconing (comunicación periódica tipo IoT/C2)
             if not is_broadcast and dst_ip:
                 flow_key = (src_ip, dst_ip, dst_port)
                 ts_list = self._flow_timestamps[flow_key]
                 # Ignorar micro-ráfagas de un mismo segundo pertenecientes a la misma descarga
-                if not ts_list or (now - ts_list[-1]) >= 0.8:
+                is_new_event = not ts_list or (now - ts_list[-1]) >= 0.8
+                if is_new_event:
                     ts_list.append(now)
 
-                if len(ts_list) >= self._beaconing_min_events:
+                if is_new_event and len(ts_list) >= self._beaconing_min_events:
                     intervals = [
                         ts_list[i] - ts_list[i - 1] for i in range(1, len(ts_list))
                     ]
@@ -240,8 +333,13 @@ class TrafficAnalyzer:
                     if mean_iv >= 1.0:
                         variance = sum((x - mean_iv) ** 2 for x in intervals) / len(intervals)
                         cv = math.sqrt(variance) / mean_iv
-                        if cv <= self._beaconing_max_cv and self._should_emit(
-                            "beaconing", f"{src_ip}->{dst_ip}:{dst_port}", now
+                        if cv <= self._beaconing_max_cv and (
+                            group := self._open_group(
+                                "beaconing",
+                                f"{src_ip}->{dst_ip}:{dst_port}",
+                                now,
+                                gap=max(_GROUP_GAP, mean_iv * 3),
+                            )
                         ):
                             generated.append(
                                 self._record_alert(
@@ -262,7 +360,8 @@ class TrafficAnalyzer:
                                             "cv": round(cv, 4),
                                             "protocol": protocol,
                                         },
-                                    )
+                                    ),
+                                    group,
                                 )
                             )
 
@@ -287,7 +386,7 @@ class TrafficAnalyzer:
                     and ewma > 0
                     and total_bytes >= self._min_spike_bytes
                     and total_bytes >= ewma * self._spike_multiplier
-                    and self._should_emit("traffic_spike", ip, now)
+                    and (group := self._open_group("traffic_spike", ip, now))
                 ):
                     alerts.append(
                         self._record_alert(
@@ -306,7 +405,8 @@ class TrafficAnalyzer:
                                     "baseline_bytes": round(ewma, 2),
                                     "ratio": round(total_bytes / ewma, 2),
                                 },
-                            )
+                            ),
+                            group,
                         )
                     )
 
@@ -328,7 +428,7 @@ class TrafficAnalyzer:
 
         # Revisar si esta IP disparó alerta reciente de escaneo o beaconing
         with self._lock:
-            recent_alerts = [a for a in self._alerts if a.source_ip == ip]
+            recent_alerts = [a for a in self._alerts.values() if a.source_ip == ip]
         if any(a.alert_type == "port_scan" for a in recent_alerts[-10:]):
             return "Scanner Suspect"
 
@@ -414,12 +514,14 @@ class TrafficAnalyzer:
 
     def get_recent_alerts(self, limit: int = 50) -> list[AnomalyAlert]:
         with self._lock:
-            items = list(self._alerts)
+            items = list(self._alerts.values())
         return items[-limit:] if limit > 0 else []
 
     def drain_pending_alerts(self) -> list[AnomalyAlert]:
-        """Extrae alertas nuevas generadas desde la última persistencia."""
+        """Extrae las alertas nuevas o actualizadas desde la última persistencia."""
         with self._lock:
-            items = list(self._pending_alerts)
+            for episode in self._scans.take_changed():
+                self._record_scan(episode)  # con el recuento final
+            items = list(self._pending_alerts.values())
             self._pending_alerts.clear()
             return items

@@ -100,3 +100,17 @@ def test_return_traffic_does_not_trigger_false_port_scan():
     assert len(alerts) == 1
     assert alerts[0].alert_type == "port_scan"
     assert alerts[0].source_ip == "192.168.1.99"
+
+
+def test_fast_reader_extracts_dns_queries():
+    sniffer = Sniffer(interface="lo")
+    base = Ether(src="aa:bb:cc:00:00:01", dst="aa:bb:cc:00:00:02") / IP(src="192.168.1.20", dst="192.168.1.1")
+    query = base / UDP(sport=44444, dport=53) / DNS(rd=1, qd=DNSQR(qname="api.example.com", qtype="AAAA"))
+    sniffer._process_frame(bytes(query))
+    sniffer._process_frame(bytes(base / UDP(sport=53, dport=44444) / DNS(qr=1, qd=DNSQR(qname="no.example.com"))))
+    sniffer._process_frame(bytes(base / UDP(sport=44444, dport=53) / b"\x00\x01roto"))
+
+    [found] = sniffer.get_dns_queries()
+    assert found["domain"] == "api.example.com"
+    assert found["query_type"] == "28"
+    assert sniffer.get_stats()["192.168.1.20"].tx_packets == 3

@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 
 from scapy.layers.dns import DNS, DNSQR
 
+from lanmon.own_probes import PROBES
+
 _MAX_TEXT = 120
 _MAX_DESCRIPTION_BYTES = 64 * 1024
 _DESCRIPTION_DEADLINE = 3.0
@@ -121,6 +123,7 @@ def _udp_query(ip: str, port: int, payload: bytes, timeout: float) -> Optional[b
     """Envía un datagrama y espera una respuesta que venga de la misma IP."""
     deadline = time.monotonic() + timeout
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        PROBES.note(ip, port)
         sock.sendto(payload, (ip, port))
         while (remaining := deadline - time.monotonic()) > 0:
             sock.settimeout(remaining)

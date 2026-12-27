@@ -5,6 +5,8 @@ from typing import Optional
 
 import psutil
 
+from lanmon.own_probes import PROBES
+
 
 # Puertos representativos para fingerprinting rápido sin escaneo intrusivo masivo
 COMMON_PROFILE_PORTS: tuple[int, ...] = (
@@ -197,6 +199,7 @@ class DeviceProfiler:
         for port in self.ports:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(self.timeout)
+            PROBES.note(ip, port)
             try:
                 if sock.connect_ex((ip, port)) == 0:
                     open_ports.append(port)

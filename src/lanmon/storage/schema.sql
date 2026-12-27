@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS anomalies (
     source_mac TEXT,
     description TEXT NOT NULL,
     metrics_json TEXT,
-    timestamp REAL NOT NULL
+    timestamp REAL NOT NULL,
+    alert_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS dns_queries (

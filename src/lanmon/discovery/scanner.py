@@ -20,6 +20,7 @@ from lanmon.discovery.profiler import (
     discover_local_subnets,
     is_randomized_mac,
 )
+from lanmon.own_probes import PROBES
 
 _MIN_PREFIX_LENGTH = 16
 _SOCKET_TIMEOUT_LOCK = threading.Lock()
@@ -152,12 +153,15 @@ class ArpScanner(Scanner):
         try:
             assert proc.stdin is not None and proc.stdout is not None
             try:
+                # Solo cambia la dirección buscada, los últimos 4 bytes: se arma una sola vez.
+                prefix = bytes(
+                    Ether(src=iface_info.mac, dst="ff:ff:ff:ff:ff:ff")
+                    / ARP(hwsrc=iface_info.mac, psrc=iface_info.ip, pdst="0.0.0.0")
+                )[:-4]
+                size = struct.pack("!I", len(prefix) + 4)
                 for host_ip in network.hosts():
-                    frame = bytes(
-                        Ether(src=iface_info.mac, dst="ff:ff:ff:ff:ff:ff")
-                        / ARP(hwsrc=iface_info.mac, psrc=iface_info.ip, pdst=str(host_ip))
-                    )
-                    proc.stdin.write(struct.pack("!I", len(frame)) + frame)
+                    PROBES.note_arp(str(host_ip))
+                    proc.stdin.write(size + prefix + host_ip.packed)
                 proc.stdin.flush()
             except BrokenPipeError as exc:
                 err_txt = ""
@@ -181,6 +185,8 @@ class ArpScanner(Scanner):
                     raw_frame = proc.stdout.read(flen)
                     if len(raw_frame) < flen:
                         break
+                    if raw_frame[12:14] != b"\x08\x06":  # aquí solo interesan las respuestas ARP
+                        continue
                     try:
                         pkt = Ether(raw_frame)
                         if pkt.haslayer(ARP):
@@ -214,6 +220,8 @@ class ArpScanner(Scanner):
             raw_devices = self._scan_with_helper()
         else:
             packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=self.subnet)
+            for host_ip in ipaddress.ip_network(self.subnet, strict=False):
+                PROBES.note_arp(str(host_ip))
             srp_kwargs: dict = {"timeout": self.timeout, "verbose": False}
             if self.iface:
                 srp_kwargs["iface"] = self.iface
@@ -308,6 +316,7 @@ class L3Scanner(Scanner):
         for port in self.probe_ports:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(self.timeout)
+            PROBES.note(ip, port)
             start = time.monotonic()
             try:
                 err = sock.connect_ex((ip, port))

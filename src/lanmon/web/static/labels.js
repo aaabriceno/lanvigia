@@ -42,7 +42,7 @@
   const ALERTS = new Map([
     ["arp_spoofing", "Posible suplantación de equipo"],
     ["broadcast_storm", "Exceso de mensajes de difusión"],
-    ["port_scan", "Escaneo de puertos"],
+    ["port_scan", "Escaneo de red"],
     ["beaconing", "Conexiones periódicas"],
     ["traffic_spike", "Pico de tráfico"],
   ]);
@@ -100,6 +100,22 @@
     return `hace ${days} ${days === 1 ? "día" : "días"}`;
   }
 
+  function duration(secs) {
+    const s = Math.round(secs);
+    if (s < 60) return `${s} s`;
+    if (s < 3600) return `${Math.floor(s / 60)} min`;
+    const min = Math.floor((s % 3600) / 60);
+    return min ? `${Math.floor(s / 3600)} h ${min} min` : `${Math.floor(s / 3600)} h`;
+  }
+
+  // Cuánto lleva un aviso que se repite; vacío si fue puntual.
+  function alertSpan(alert) {
+    const start = alert.metrics?.started_at;
+    if (typeof start !== "number") return "";
+    const secs = alert.timestamp - start;
+    return secs >= 1 ? `Duró ${duration(secs)}` : "";
+  }
+
   function vendor(value) {
     return value === RANDOM_MAC_VENDOR ? "Oculto (MAC aleatoria)" : value;
   }
@@ -119,6 +135,8 @@
     nameSource: lookup(NAME_SOURCES),
     behavior,
     relativeTime,
+    duration,
+    alertSpan,
     vendor,
     deviceName,
     HELP,

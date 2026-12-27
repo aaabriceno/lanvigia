@@ -569,6 +569,8 @@
     const randomMacs = devices.filter((d) => d.is_randomized_mac).length;
     const summary = data.summary || {};
     const alerts = data.alerts || [];
+    // Las listas traen solo lo más reciente; el total viene aparte.
+    const alertTotal = data.alert_total ?? alerts.length;
     const events = data.events || [];
     const subnets = (data.local_interfaces || []).map((i) => i.subnet);
 
@@ -580,15 +582,15 @@
     $("kpi-packets").textContent = String(summary.total_packets || 0);
 
     $("tab-badge-devices").textContent = String(devices.length);
-    $("tab-badge-events").textContent = String(events.length);
-    $("tab-badge-alerts").textContent = String(alerts.length);
+    $("tab-badge-events").textContent = String(data.event_total ?? events.length);
+    $("tab-badge-alerts").textContent = String(alertTotal);
     $("sidebar-subnets").textContent = subnets.length ? subnets.join(", ") : "—";
 
     const modeLabel = data.status?.capture_mode === "l2_raw" ? "Completo" : "Limitado";
     $("sb-mode").textContent = `Modo: ${modeLabel}`;
     $("sb-devices").textContent = `Dispositivos: ${online} conectados de ${devices.length}`;
     $("sb-last-scan").textContent = `Último escaneo: ${formatTime(data.last_scan_ts)}`;
-    $("sb-alerts").textContent = `Alertas: ${alerts.length}`;
+    $("sb-alerts").textContent = `Alertas: ${alertTotal}`;
   }
 
   function getDeviceGlyphPath(deviceType, role) {
@@ -1297,6 +1299,9 @@
     const alertsBox = $("alerts-list");
     clearEl(alertsBox);
     const alerts = state.dashboard?.alerts || [];
+    const alertTotal = state.dashboard?.alert_total ?? alerts.length;
+    $("alerts-shown").textContent =
+      alertTotal > alerts.length ? `${alerts.length} de ${alertTotal}` : "";
     if (!alerts.length) {
       alertsBox.appendChild(el("div", "empty-state", "Sin anomalías detectadas."));
     } else {
@@ -1314,6 +1319,19 @@
         top.appendChild(el("span", "mono muted", formatDateTime(a.timestamp)));
         card.appendChild(top);
         card.appendChild(el("div", "", a.description));
+        const dev = (state.dashboard?.devices || []).find((d) => d.ip === a.source_ip);
+        const span = labels.alertSpan(a);
+        if (dev || span) {
+          const foot = el("div", "alert-row-foot");
+          foot.appendChild(el("span", "muted", span));
+          if (dev) {
+            const btn = el("button", "tb-btn", `Ver ${labels.deviceName(dev)}`);
+            btn.type = "button";
+            btn.addEventListener("click", () => selectDevice(dev.ip, dev.mac));
+            foot.appendChild(btn);
+          }
+          card.appendChild(foot);
+        }
         alertsBox.appendChild(card);
       });
     }

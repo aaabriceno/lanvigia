@@ -68,6 +68,7 @@ class LanMonitorEngine:
         # 1. Descubrimiento (tolerante a fallos transitorios de interfaz)
         try:
             devices = self.scanner.scan()
+            self.analyzer.add_own_ips({d.ip for d in devices if d.discovery_method == "local_iface"})
             if self.audit_logger is not None:
                 self.audit_logger.log("scan_completed", device_count=len(devices))
         except Exception as exc:
@@ -116,6 +117,7 @@ class LanMonitorEngine:
                     description=alert.description,
                     timestamp=alert.timestamp,
                     metrics=alert.metrics,
+                    alert_key=alert.alert_key or None,
                 )
         except Exception as exc:
             if self.audit_logger is not None:

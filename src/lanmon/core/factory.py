@@ -1,4 +1,5 @@
 """Construye el motor completo. Lo comparten la terminal, el servidor web y el escritorio."""
+import ipaddress
 from typing import Optional, Protocol
 
 from lanmon.core.engine import LanMonitorEngine
@@ -13,6 +14,7 @@ from lanmon.discovery.scanner import (
     Scanner,
     validate_subnet,
 )
+from lanmon.own_probes import PROBES
 from lanmon.security.audit_log import AuditLogger
 from lanmon.security.privileges import get_privilege_status
 from lanmon.storage.db import Database
@@ -30,6 +32,12 @@ class EngineConfig(Protocol):
     subnets: list[str]
     l3_subnets: list[str]
     profile_ports: bool
+
+
+def _arp_scan_threshold(subnets: list[str]) -> int:
+    """Direcciones consultadas por ARP que delatan un rastreo: la mitad de la red, entre 12 y 40."""
+    sizes = [ipaddress.ip_network(sub, strict=False).num_addresses for sub in subnets]
+    return max(12, min(40, min(sizes, default=256) // 2))
 
 
 def default_engine_factory(
@@ -125,8 +133,12 @@ def default_engine_factory(
     db = Database(config.db_path, key=db_key)
     tracker = Tracker(db=db, event_bus=event_bus, offline_grace_scans=2)
 
-    suppress_ips = {iface.ip for iface in local_ifaces}
-    analyzer = TrafficAnalyzer(event_bus=event_bus, suppress_scan_for_ips=suppress_ips)
+    analyzer = TrafficAnalyzer(
+        event_bus=event_bus,
+        arp_scan_threshold=_arp_scan_threshold(l2_subnets),
+        own_ips={iface.ip for iface in local_ifaces},
+        own_probes=PROBES,
+    )
 
     sniffer = Sniffer(
         interface=interface,

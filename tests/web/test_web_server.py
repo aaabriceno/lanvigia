@@ -176,3 +176,20 @@ def test_web_unlock_state_config_export_and_websocket(tmp_path):
             assert msg["status"]["unlocked"] is True
     finally:
         manager.stop()
+
+
+def test_state_counts_every_alert_not_only_the_listed_ones(tmp_path):
+    client, cfg, manager = _make_test_client(tmp_path)
+    headers = {"X-Lanmon-Token": cfg.session_token}
+    try:
+        client.post("/api/unlock/auto", json={"remember": False}, headers=headers)
+        for i in range(75):
+            manager._engine.db.log_anomaly(
+                "port_scan", "high", "192.168.1.15", None, "prueba", float(i), alert_key=f"k{i}"
+            )
+        state = client.get("/api/state", headers=headers).json()
+        assert len(state["alerts"]) == 60
+        assert state["alert_total"] == 75
+        assert state["event_total"] == len(state["events"])
+    finally:
+        manager.stop()
