@@ -20,6 +20,16 @@
     return { ports: [...ports].sort((a, b) => a - b), error: null };
   }
 
+  // Marca o desmarca un puerto en una lista escrita a mano, sin perder los demás.
+  function togglePort(text, port, on) {
+    const { ports, error } = parsePorts(text);
+    if (error) return text;
+    const next = new Set(ports);
+    if (on) next.add(port);
+    else next.delete(port);
+    return [...next].sort((a, b) => a - b).join(", ");
+  }
+
   // known es null hasta el primer escaneo: lo que ya estaba no se anuncia como nuevo.
   function findNewDevices(known, devices) {
     return known ? devices.filter((d) => !known.has(d.mac)) : [];
@@ -95,6 +105,46 @@
   const radios = (name) => [...document.querySelectorAll(`input[name="${name}"]`)];
   const checkboxes = (group) => [...document.querySelectorAll(`#${group} input[type="checkbox"]`)];
 
+  // La casilla de texto manda; las listas solo la reflejan y la editan.
+  function syncPickers() {
+    document.querySelectorAll("[data-port-picker]").forEach((grid) => {
+      const chosen = new Set(parsePorts($(grid.dataset.portPicker).value).ports);
+      grid.querySelectorAll("input").forEach((box) => (box.checked = chosen.has(Number(box.value))));
+    });
+  }
+
+  async function buildPickers() {
+    let catalog;
+    try {
+      catalog = await deps.apiFetch("/api/ports");
+    } catch (err) {
+      console.warn("No se pudo cargar la lista de puertos:", err.message);
+      return;
+    }
+    document.querySelectorAll("[data-port-picker]").forEach((grid) => {
+      const input = $(grid.dataset.portPicker);
+      catalog.forEach(({ port, service }) => {
+        const row = document.createElement("label");
+        row.className = "checkbox-row";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = String(port);
+        const text = document.createElement("span");
+        text.textContent = `${port} · ${service}`;
+        row.append(box, text);
+        grid.appendChild(row);
+        box.addEventListener("change", (ev) => {
+          ev.stopPropagation();
+          input.value = togglePort(input.value, port, box.checked);
+          syncPickers();
+          input.dispatchEvent(new Event("change"));
+        });
+      });
+      input.addEventListener("input", syncPickers);
+    });
+    syncPickers();
+  }
+
   function fill() {
     ["theme", "accent", "density", "scan_profile"].forEach((name) =>
       radios(name).forEach((r) => (r.checked = r.value === settings[name]))
@@ -103,6 +153,8 @@
     $("cfg-l3-subnets").value = settings.l3_subnets.join(", ");
     $("set-sort").value = settings.default_sort;
     $("set-ports").value = settings.analyze_ports.join(", ");
+    $("cfg-scan-ports").value = settings.scan_ports.join(", ");
+    syncPickers();
     $("set-notify").checked = settings.notify_new_device;
     $("set-retention").value = String(settings.retention_days);
     $("btn-retention").disabled = true;
@@ -267,11 +319,25 @@
     const toCustom = () => radios("scan_profile").forEach((r) => (r.checked = r.value === "custom"));
     $("cfg-interval").addEventListener("input", toCustom);
     $("cfg-profile-ports").addEventListener("change", toCustom);
+    // Quien elige puertos espera que se revisen.
+    ["input", "change"].forEach((type) =>
+      $("cfg-scan-ports").addEventListener(type, () => {
+        if (!$("cfg-scan-ports").value.trim() || $("cfg-profile-ports").checked) return;
+        $("cfg-profile-ports").checked = true;
+        toCustom();
+      })
+    );
     $("config-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const profile = radios("scan_profile").find((r) => r.checked).value;
+      const scanPorts = parsePorts($("cfg-scan-ports").value);
+      if (scanPorts.error) {
+        showMessage(scanPorts.error, true);
+        return;
+      }
       const changes = {
         scan_profile: profile,
+        scan_ports: scanPorts.ports,
         l3_subnets: $("cfg-l3-subnets").value.split(/[\s,]+/).filter(Boolean),
       };
       if (profile === "custom") {
@@ -351,13 +417,14 @@
       console.warn("No se pudieron leer los ajustes:", err.message);
       return;
     }
+    buildPickers();
     bind();
     fill();
     applyLook();
     deps.onSortChange(settings.default_sort);
   }
 
-  const api = { parsePorts, findNewDevices, matchesQuery, init, open, setQuiet, toast, saveFile, current: () => settings };
+  const api = { parsePorts, togglePort, findNewDevices, matchesQuery, init, open, setQuiet, toast, saveFile, current: () => settings };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.LanmonSettings = api;
 })();

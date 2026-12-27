@@ -173,7 +173,7 @@ class Database:
 
         return self._run_with_retry(_op)
 
-    def _update_device(self, sql: str, params: tuple[Any, ...]) -> bool:
+    def _write(self, sql: str, params: tuple[Any, ...]) -> bool:
         def _op() -> bool:
             cursor = self._conn.execute(sql, params)
             self._conn.commit()
@@ -183,7 +183,7 @@ class Database:
 
     def set_device_label(self, mac: str, alias: Optional[str], is_known: bool) -> bool:
         """Guarda el alias y la marca del usuario. Devuelve False si el equipo no existe."""
-        return self._update_device(
+        return self._write(
             "UPDATE devices SET alias = ?, is_known = ? WHERE mac = ?", (alias, int(is_known), mac)
         )
 
@@ -196,7 +196,7 @@ class Database:
         manufacturer: Optional[str],
     ) -> None:
         """Guarda lo que el equipo anuncia; un dato ausente conserva el valor anterior."""
-        self._update_device(
+        self._write(
             """
             UPDATE devices SET
                 discovered_name = COALESCE(?, discovered_name),
@@ -210,7 +210,7 @@ class Database:
 
     def save_port_scan(self, mac: str, ports: list[int], scanned_at: float) -> None:
         """Guarda el último análisis de puertos; una lista vacía también es un resultado."""
-        self._update_device(
+        self._write(
             "UPDATE devices SET scanned_ports = ?, scanned_at = ? WHERE mac = ?",
             (json.dumps(ports), scanned_at, mac),
         )
@@ -444,6 +444,44 @@ class Database:
 
     def _count(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         return self._run_with_retry(lambda: int(self._conn.execute(sql, params).fetchone()[0]))
+
+    def save_subnet(
+        self, cidr: str, source: str, gateway: Optional[str], exact: bool, seen_at: float
+    ) -> None:
+        """Registra una subred encontrada; conserva si el usuario la ignoró y su ruta."""
+        self._write(
+            """
+            INSERT INTO subnets (cidr, source, gateway, is_exact, first_seen, last_seen)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(cidr) DO UPDATE SET
+                source = excluded.source,
+                gateway = COALESCE(excluded.gateway, subnets.gateway),
+                is_exact = MAX(excluded.is_exact, subnets.is_exact),
+                last_seen = excluded.last_seen
+            """,
+            (cidr, source, gateway, int(exact), seen_at, seen_at),
+        )
+
+    def save_subnet_route(self, cidr: str, hops: list[Optional[str]], seen_at: float) -> None:
+        """Guarda los routers que llevan a la subred. Una red escrita a mano se crea aquí."""
+        self._write(
+            """
+            INSERT INTO subnets (cidr, source, hops_json, first_seen, last_seen)
+            VALUES (?, 'manual', ?, ?, ?)
+            ON CONFLICT(cidr) DO UPDATE SET hops_json = excluded.hops_json
+            """,
+            (cidr, json.dumps(hops), seen_at, seen_at),
+        )
+
+    def set_subnet_ignored(self, cidr: str, ignored: bool) -> bool:
+        return self._write("UPDATE subnets SET ignored = ? WHERE cidr = ?", (int(ignored), cidr))
+
+    def get_subnets(self) -> list[dict[str, Any]]:
+        def _op() -> list[dict[str, Any]]:
+            rows = self._conn.execute("SELECT * FROM subnets ORDER BY first_seen, cidr").fetchall()
+            return [dict(row) for row in rows]
+
+        return self._run_with_retry(_op)
 
     def log_dns_queries(self, queries: list[dict[str, Any]]) -> None:
         """Registra consultas DNS observadas pasivamente."""

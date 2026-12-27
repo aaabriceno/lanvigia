@@ -14,6 +14,8 @@
     status: null,
     dashboard: null,
     selectedIp: null,
+    openSubnets: new Set(),
+    subnetSignature: "",
     selectedMac: null,
     labelDraft: null, // alias a medio escribir: { mac, alias, isKnown }
     analysis: null, // último análisis pedido: { mac, running, error }
@@ -171,6 +173,10 @@
         if (!search.disabled) search.focus();
       }
     });
+
+    document.querySelectorAll('input[name="map_view"]').forEach((r) =>
+      r.addEventListener("change", () => showMapView(r.value))
+    );
 
     $("global-search").addEventListener("input", () => {
       renderDevicesTable();
@@ -432,6 +438,7 @@
           msg.type === "device.ip_changed" ||
           msg.type === "device.ip_conflict" ||
           msg.type === "device.identified" ||
+          msg.type === "subnets.changed" ||
           msg.type === "anomaly.detected"
         ) {
           refreshDashboard();
@@ -558,6 +565,7 @@
     renderTopTalkers();
     renderDevicesTable();
     renderDnsAndFlows();
+    renderSubnets();
     renderEventsTable();
     renderAlertsAndSecurity();
     renderInspector();
@@ -608,6 +616,125 @@
       return "M4 5V2h8v3M2.5 5h11v6H12M4 9h8v5H4z";
     }
     return "M2 3h12v7.5H2zM5 13h6M8 10.5V13";
+  }
+
+  const MAX_SUBNET_DEVICES = 200;
+
+  function showMapView(view) {
+    const subnets = view === "subnets";
+    $("subnet-view").classList.toggle("hidden", !subnets);
+    ["topology-stage", "topo-statusbar", "map-tools"].forEach((id) => $(id).classList.toggle("hidden", subnets));
+    renderSubnets();
+  }
+
+  function subnetButton(text, cidr, action, primary) {
+    const btn = el("button", primary ? "tb-btn tb-btn-primary" : "tb-btn", text);
+    btn.type = "button";
+    btn.addEventListener("click", async (ev) => {
+      ev.preventDefault(); // dentro de un <summary>: no abrir ni cerrar la rama
+      btn.disabled = true;
+      const box = $("subnet-message");
+      box.className = "hidden";
+      try {
+        await apiFetch("/api/subnets", { method: "POST", body: JSON.stringify({ cidr, action }) });
+        await refreshDashboard();
+      } catch (err) {
+        box.textContent = err.message;
+        box.className = "form-error";
+        btn.disabled = false;
+      }
+    });
+    return btn;
+  }
+
+  function subnetNode(node) {
+    const li = el("li", "subnet-node");
+    const box = document.createElement("details");
+    box.open = state.openSubnets.has(node.cidr);
+    const head = document.createElement("summary");
+    head.appendChild(el("strong", "mono", node.exact ? node.cidr : `${node.cidr} (aprox.)`));
+    const count = node.devices === 1 ? "1 equipo" : `${node.devices} equipos`;
+    if (node.status === "scanned") head.appendChild(el("span", "", `${count}, ${node.online} en línea`));
+    else head.appendChild(el("span", "tag", labels.subnetStatus(node.status)));
+    if (node.alerts) head.appendChild(el("span", "tag tag-danger", `${node.alerts} con alerta`));
+    head.appendChild(el("span", "muted", labels.subnetSource(node.source)));
+    const actions = el("span", "subnet-actions");
+    if (node.status === "found") {
+      const time = node.source === "interface" ? "" : ` (~${node.minutes} min)`;
+      actions.appendChild(subnetButton(`Escanear${time}`, node.cidr, "scan", true));
+      actions.appendChild(subnetButton("Ignorar", node.cidr, "ignore"));
+    } else if (node.status === "ignored") {
+      actions.appendChild(subnetButton("Mostrar de nuevo", node.cidr, "restore"));
+    } else if (!node.automatic && node.status !== "too_big") {
+      actions.appendChild(subnetButton("Dejar de escanear", node.cidr, "stop"));
+    }
+    head.appendChild(actions);
+    box.appendChild(head);
+
+    const list = el("div", "subnet-devices");
+    const fill = () => {
+      clearEl(list);
+      const devices = (state.dashboard?.devices || []).filter((d) => labels.inSubnet(d.ip, node.cidr));
+      if (node.status === "too_big") {
+        list.appendChild(el("span", "muted", "Añade en Ajustes > Escaneo > Otras redes la parte que te interese, de /16 o menor."));
+      } else if (!devices.length) {
+        list.appendChild(el("span", "muted", "Todavía no se conocen equipos aquí."));
+      }
+      devices.slice(0, MAX_SUBNET_DEVICES).forEach((d) => {
+        const btn = el("button", "tb-btn", `${d.ip} · ${deviceTitle(d)}`);
+        btn.type = "button";
+        btn.addEventListener("click", () => selectDevice(d.ip, d.mac));
+        list.appendChild(btn);
+      });
+      if (devices.length > MAX_SUBNET_DEVICES) {
+        list.appendChild(el("span", "muted", `Y ${devices.length - MAX_SUBNET_DEVICES} más en Dispositivos.`));
+      }
+    };
+    if (box.open) fill();
+    box.addEventListener("toggle", () => {
+      if (box.open) {
+        state.openSubnets.add(node.cidr);
+        fill();
+      } else state.openSubnets.delete(node.cidr);
+    });
+    box.appendChild(list);
+    li.appendChild(box);
+    if (node.children.length) li.appendChild(subnetList(node.children));
+    return li;
+  }
+
+  function subnetList(nodes) {
+    const ul = document.createElement("ul");
+    nodes.forEach((node) => {
+      if (node.kind === "subnet") {
+        ul.appendChild(subnetNode(node));
+        return;
+      }
+      const li = el("li", "router-node");
+      const dev = (state.dashboard?.devices || []).find((d) => d.ip === node.ip);
+      const name = dev ? labels.deviceName(dev) : "Sin nombre";
+      li.appendChild(el("span", "", node.ip ? "Router " : "Router sin identificar"));
+      if (node.ip) li.appendChild(el("span", "mono", node.ip));
+      if (name !== "Sin nombre") li.appendChild(el("span", "muted", ` ${name}`));
+      li.appendChild(subnetList(node.children));
+      ul.appendChild(li);
+    });
+    return ul;
+  }
+
+  function renderSubnets() {
+    const data = state.dashboard?.subnets || { tree: [], found: 0 };
+    $("map-subnets-label").textContent = data.found ? `Subredes (${data.found} por revisar)` : "Subredes";
+    if ($("subnet-view").classList.contains("hidden")) return;
+    // Solo se redibuja si algo cambió: así no se pierde el foco ni parpadea.
+    const names = state.openSubnets.size ? (state.dashboard?.devices || []).map((d) => [d.ip, d.display_name]) : [];
+    const signature = JSON.stringify([data.tree, names]);
+    if (signature === state.subnetSignature) return;
+    state.subnetSignature = signature;
+    const box = $("subnet-tree");
+    clearEl(box);
+    if (data.tree.length) box.appendChild(subnetList(data.tree));
+    else box.appendChild(el("div", "empty-state", "Buscando redes..."));
   }
 
   function renderTopology() {
@@ -1248,21 +1375,27 @@
 
     const flowsBody = $("flows-tbody");
     clearEl(flowsBody);
-    const convs = (state.dashboard?.summary?.active_conversations || []).filter(
-      (c) => !q || c.src.includes(q) || c.dst.includes(q)
-    );
+    const convs = (state.dashboard?.summary?.connections || [])
+      .map((c) => ({
+        origin: labels.endpoint(c.src_ip, c.src_port),
+        target: labels.endpoint(c.dst_ip, c.dst_port),
+        service: labels.protocol(c.protocol),
+        bytes: c.bytes_count,
+      }))
+      .filter((c) => !q || `${c.origin} ${c.target} ${c.service}`.toLowerCase().includes(q));
     if (!convs.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.appendChild(emptyRows("Sin conversaciones en el último ciclo."));
-      td.colSpan = 3;
+      td.colSpan = 4;
       tr.appendChild(td);
       flowsBody.appendChild(tr);
     } else {
-      convs.slice(0, 25).forEach((c) => {
+      convs.forEach((c) => {
         const tr = document.createElement("tr");
-        tr.appendChild(el("td", "mono", c.src));
-        tr.appendChild(el("td", "mono", c.dst));
+        tr.appendChild(el("td", "mono", c.origin));
+        tr.appendChild(el("td", "mono", c.target));
+        tr.appendChild(el("td", "", c.service));
         tr.appendChild(el("td", "mono muted", formatBytes(c.bytes)));
         flowsBody.appendChild(tr);
       });

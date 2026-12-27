@@ -34,3 +34,17 @@ test("duración de las alertas", () => {
   assert.equal(L.alertSpan({ timestamp: 700, metrics: { started_at: 700 } }), "");
   assert.equal(L.alertSpan({ timestamp: 700 }), "");
 });
+
+test("direcciones con puerto", () => {
+  assert.equal(L.endpoint("192.0.2.10", 443), "192.0.2.10:443");
+  assert.equal(L.endpoint("192.0.2.10", null), "192.0.2.10");
+  assert.equal(L.protocol("TCP-Other"), "TCP");
+  assert.equal(L.protocol("HTTPS"), "HTTPS");
+});
+
+test("pertenencia a una subred", () => {
+  assert.ok(L.inSubnet("10.20.1.255", "10.20.1.0/24"));
+  assert.ok(!L.inSubnet("10.20.2.1", "10.20.1.0/24"));
+  assert.ok(L.inSubnet("192.168.200.7", "192.168.0.0/16"));
+  assert.ok(!L.inSubnet(null, "10.0.0.0/8"));
+});

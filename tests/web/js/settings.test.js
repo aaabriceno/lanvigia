@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { parsePorts, findNewDevices, matchesQuery } = require("../../../src/lanmon/web/static/settings.js");
+const { parsePorts, togglePort, findNewDevices, matchesQuery } = require("../../../src/lanmon/web/static/settings.js");
 
 test("lee listas y rangos de puertos", () => {
   assert.deepEqual(parsePorts("80, 443 22"), { ports: [22, 80, 443], error: null });
@@ -25,4 +25,11 @@ test("la búsqueda ignora mayúsculas y tildes", () => {
   assert.ok(matchesQuery("Tamaño de los botones", "tamano"));
   assert.ok(matchesQuery("Análisis de puertos", "PUERTOS analisis"));
   assert.ok(!matchesQuery("Tema", "puertos"));
+});
+
+test("elegir puertos de la lista conserva los escritos a mano", () => {
+  assert.equal(togglePort("8000-8002, 22", 443, true), "22, 443, 8000, 8001, 8002");
+  assert.equal(togglePort("22, 443", 22, false), "443");
+  assert.equal(togglePort("", 80, true), "80");
+  assert.equal(togglePort("abc", 80, true), "abc");
 });

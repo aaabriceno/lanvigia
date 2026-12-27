@@ -53,8 +53,12 @@ class Tracker:
         self,
         current_devices: list[Device],
         now: Optional[float] = None,
+        pending_subnets: frozenset[str] | set[str] = frozenset(),
     ) -> list[Event]:
-        """Procesa el snapshot actual, detecta cambios de estado y actualiza DB."""
+        """Procesa el snapshot actual, detecta cambios de estado y actualiza DB.
+
+        Los equipos de `pending_subnets` no se dan por desconectados: aún no se escanearon.
+        """
         ts = time.time() if now is None else now
         previous_rows = self._db.get_last_known_devices(online_only=True)
         previous_by_mac = {row["mac"]: row for row in previous_rows}
@@ -115,7 +119,7 @@ class Tracker:
         # 3. Detectar dispositivos que abandonaron la red (respetando grace scans)
         offline_macs: list[str] = []
         for mac, prev in previous_by_mac.items():
-            if mac not in current_by_mac:
+            if mac not in current_by_mac and prev.get("subnet") not in pending_subnets:
                 misses = self._missed_counts.get(mac, 0) + 1
                 if misses >= self._offline_grace_scans:
                     self._missed_counts.pop(mac, None)

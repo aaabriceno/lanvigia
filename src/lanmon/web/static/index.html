@@ -186,6 +186,9 @@
             <div class="pane-toolbar">
               <div class="pane-title">Mapa de red</div>
               <div class="pane-tools">
+                <div class="segmented" role="radiogroup" aria-label="Qué mostrar"><label><input type="radio" name="map_view" value="devices" checked /><span>Equipos</span></label><label><input type="radio" name="map_view" value="subnets" /><span id="map-subnets-label">Subredes</span></label></div>
+              </div>
+              <div id="map-tools" class="pane-tools">
                 <label class="toggle-inline">
                   <input id="toggle-external-nodes" type="checkbox" checked />
                   <span data-help="external">Equipos de Internet</span>
@@ -198,13 +201,18 @@
                 </div>
               </div>
             </div>
+            <div id="subnet-view" class="subnet-view hidden">
+              <p class="muted">Redes encontradas y los routers que llevan a ellas. Solo se escanean las que tú apruebes: hazlo únicamente en redes donde tengas permiso.</p>
+              <div id="subnet-message" class="hidden" role="status"></div>
+              <div id="subnet-tree"></div>
+            </div>
             <div id="topology-stage" class="topology-stage">
               <svg id="topology-svg" class="topology-svg" viewBox="0 0 980 520" preserveAspectRatio="xMidYMid meet"></svg>
               <div id="topology-empty" class="empty-overlay hidden">
                 Ejecutando descubrimiento inicial de red...
               </div>
             </div>
-            <div class="topo-statusbar">
+            <div id="topo-statusbar" class="topo-statusbar">
               <div class="topo-legend">
                 <span><i class="lg-dot lg-router"></i>Router</span>
                 <span><i class="lg-dot lg-monitor"></i>Este equipo</span>
@@ -298,7 +306,7 @@
             <div class="pane-box">
               <div class="pane-subhead">
                 <span data-help="flows">Conversaciones activas</span>
-                <span class="muted">Origen / Destino</span>
+                <span class="muted">IP:puerto</span>
               </div>
               <div class="grid-scroll">
                 <table class="grid-table compact">
@@ -306,6 +314,7 @@
                     <tr>
                       <th>Origen</th>
                       <th>Destino</th>
+                      <th>Servicio</th>
                       <th>Volumen</th>
                     </tr>
                   </thead>
@@ -441,15 +450,20 @@
               <form id="config-form">
               <div class="setting setting-wide" data-keywords="velocidad rapido lento">
                 <div class="setting-text"><strong>Perfil de escaneo</strong><span>Elige uno o ajusta los valores a tu gusto.</span></div>
-                <div class="profiles" role="radiogroup"><label class="profile"><input type="radio" name="scan_profile" value="soft" /><span><strong>Suave</strong><small>Cada 60 segundos. Menos carga en la red.</small></span></label><label class="profile"><input type="radio" name="scan_profile" value="normal" /><span><strong>Normal</strong><small>Cada 10 segundos. Recomendado.</small></span></label><label class="profile"><input type="radio" name="scan_profile" value="full" /><span><strong>Completo</strong><small>Cada 10 segundos y revisa puertos comunes. Más lento.</small></span></label><label class="profile"><input type="radio" name="scan_profile" value="custom" /><span><strong>Personalizado</strong><small>Usa los valores de abajo.</small></span></label></div>
+                <div class="profiles" role="radiogroup"><label class="profile"><input type="radio" name="scan_profile" value="soft" /><span><strong>Suave</strong><small>Cada 60 segundos. Menos carga en la red.</small></span></label><label class="profile"><input type="radio" name="scan_profile" value="normal" /><span><strong>Normal</strong><small>Cada 10 segundos. Recomendado.</small></span></label><label class="profile"><input type="radio" name="scan_profile" value="full" /><span><strong>Completo</strong><small>Cada 10 segundos y revisa puertos. Más lento.</small></span></label><label class="profile"><input type="radio" name="scan_profile" value="custom" /><span><strong>Personalizado</strong><small>Usa los valores de abajo.</small></span></label></div>
               </div>
               <div class="setting" data-keywords="frecuencia tiempo">
                 <div class="setting-text"><strong>Intervalo (segundos)</strong><span>Tiempo entre escaneos, de 2 a 3600.</span></div>
                 <input id="cfg-interval" class="set-input" type="number" min="2" max="3600" step="1" required aria-label="Intervalo en segundos" />
               </div>
               <div class="setting" data-keywords="sondeo">
-                <div class="setting-text"><strong>Revisar 12 puertos comunes en cada escaneo</strong><span>22, 53, 80, 139, 443, 445, 515, 631, 3389, 8080, 9100 y 62078. Ayuda a reconocer el tipo de equipo.</span></div>
-                <input id="cfg-profile-ports" type="checkbox" aria-label="Revisar puertos comunes" />
+                <div class="setting-text"><strong>Revisar puertos en cada escaneo</strong><span>Ayuda a reconocer el tipo de equipo.</span></div>
+                <input id="cfg-profile-ports" type="checkbox" aria-label="Revisar puertos en cada escaneo" />
+              </div>
+              <div class="setting setting-wide" data-keywords="elegir filtro servicios">
+                <div class="setting-text"><strong>Qué puertos revisar</strong><span>Vacío usa los 12 comunes: 22, 53, 80, 139, 443, 445, 515, 631, 3389, 8080, 9100 y 62078. Hasta 64; cuantos más, más lento.</span></div>
+                <input id="cfg-scan-ports" class="set-input" type="text" placeholder="Los 12 comunes" aria-label="Qué puertos revisar en cada escaneo" />
+                <details class="port-picker"><summary>Elegir de una lista</summary><div class="check-grid" data-port-picker="cfg-scan-ports"></div></details>
               </div>
               <div class="setting setting-wide" data-keywords="subredes l3 cidr">
                 <div class="setting-text"><strong>Otras redes</strong><span>Redes a las que llegas a través de un router, separadas por coma. La más amplia permitida es /16.</span></div>
@@ -471,6 +485,7 @@
               <div class="setting setting-wide" data-keywords="servicios escaneo">
                 <div class="setting-text"><strong>Puertos que revisa «Analizar»</strong><span>Vacío usa la lista recomendada de 56 puertos. Admite rangos, por ejemplo 22, 80, 8000-8010.</span></div>
                 <input id="set-ports" class="set-input" type="text" placeholder="Lista recomendada" aria-label="Puertos que revisa Analizar" />
+                <details class="port-picker"><summary>Elegir de una lista</summary><div class="check-grid" data-port-picker="set-ports"></div></details>
               </div>
             </section>
             <section data-settings-section="alerts" class="hidden">

@@ -1,5 +1,6 @@
 import ipaddress
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Optional
 
@@ -195,19 +196,21 @@ class DeviceProfiler:
 
     def probe_ports(self, ip: str) -> tuple[int, ...]:
         """Verifica qué puertos clave están abiertos vía TCP connect rápido."""
-        open_ports: list[int] = []
-        for port in self.ports:
+
+        def is_open(port: int) -> bool:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(self.timeout)
             PROBES.note(ip, port)
             try:
-                if sock.connect_ex((ip, port)) == 0:
-                    open_ports.append(port)
+                return sock.connect_ex((ip, port)) == 0
             except OSError:
-                continue
+                return False
             finally:
                 sock.close()
-        return tuple(open_ports)
+
+        # En paralelo: un equipo que no responde agotaría la espera puerto por puerto.
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            return tuple(port for port, found in zip(self.ports, pool.map(is_open, self.ports)) if found)
 
     def profile(
         self,

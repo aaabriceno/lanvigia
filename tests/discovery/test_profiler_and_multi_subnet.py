@@ -1,3 +1,4 @@
+import errno
 import socket
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -68,7 +69,7 @@ def test_l3_scanner_detects_open_port_hosts(mock_socket_cls, mock_resolve):
         sock = MagicMock()
         def connect_ex(addr):
             ip, port = addr
-            return 0 if (ip == "10.20.0.2" and port == 22) else 111
+            return 0 if (ip == "10.20.0.2" and port == 22) else errno.EAGAIN  # sin respuesta
         sock.connect_ex.side_effect = connect_ex
         return sock
 
@@ -104,6 +105,18 @@ def test_multi_subnet_scanner_prefers_arp_over_l3():
     assert len(results) == 2
     assert by_ip["192.168.1.10"].mac == "aa:bb:cc:dd:ee:ff"
     assert by_ip["10.0.5.10"].mac == "l3:10.0.5.10"
+
+
+@patch("lanmon.discovery.scanner._resolve_hostnames_parallel", return_value=[None])
+@patch("lanmon.discovery.scanner.socket.socket")
+def test_l3_scanner_finds_hosts_that_refuse_every_port(mock_socket_cls, mock_resolve):
+    sock = MagicMock()
+    sock.connect_ex.side_effect = lambda addr: errno.ECONNREFUSED if addr[0] == "10.20.0.1" else errno.EAGAIN
+    mock_socket_cls.return_value = sock
+
+    [device] = L3Scanner("10.20.0.0/30", probe_ports=(22, 80), max_workers=1).scan()
+    assert device.ip == "10.20.0.1"
+    assert device.open_ports == ()
 
 
 @patch("lanmon.discovery.profiler.socket.socket")

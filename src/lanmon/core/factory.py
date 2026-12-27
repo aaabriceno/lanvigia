@@ -4,10 +4,11 @@ from typing import Optional, Protocol
 
 from lanmon.core.engine import LanMonitorEngine
 from lanmon.core.event_bus import EventBus
-from lanmon.discovery.profiler import DeviceProfiler, discover_local_subnets
+from lanmon.discovery.profiler import COMMON_PROFILE_PORTS, DeviceProfiler, discover_local_subnets
 from lanmon.discovery.scanner import (
     ArpCacheScanner,
     ArpScanner,
+    BackgroundScanner,
     L3Scanner,
     LocalHostScanner,
     MultiSubnetScanner,
@@ -32,6 +33,9 @@ class EngineConfig(Protocol):
     subnets: list[str]
     l3_subnets: list[str]
     profile_ports: bool
+    scan_ports: list[int]
+    # Escanear las otras redes sin esperar por ellas. False: un único escaneo completo.
+    remote_in_background: bool
 
 
 def _arp_scan_threshold(subnets: list[str]) -> int:
@@ -74,8 +78,16 @@ def default_engine_factory(
         if not validate_subnet(sub):
             raise ValueError(f"Subred L3 inválida o demasiado amplia: {sub}")
 
+    # Una red aprobada que está conectada a este equipo se escanea por ARP, con sus MAC.
+    connected = {iface.subnet: iface.name for iface in local_ifaces}
+    own_l2 = {sub for sub, _ in l2_pairs}
+    l2_pairs.extend(
+        (sub, connected[sub]) for sub in config.l3_subnets if sub in connected and sub not in own_l2
+    )
+    remote_subnets = [sub for sub in config.l3_subnets if sub not in connected and sub not in own_l2]
+
     interface = config.interface or (matching_ifaces[0].name if matching_ifaces else None)
-    profiler = DeviceProfiler()
+    profiler = DeviceProfiler(ports=tuple(config.scan_ports) or COMMON_PROFILE_PORTS)
 
     scanners: list[Scanner] = [LocalHostScanner(interface=interface)]
     if can_l2:
@@ -112,14 +124,18 @@ def default_engine_factory(
                 )
             )
 
-    scanners.extend(
+    remote: list[Scanner] = [
         L3Scanner(
             subnet=sub,
             profiler=profiler,
             profile_ports=config.profile_ports,
         )
-        for sub in config.l3_subnets
-    )
+        for sub in remote_subnets
+    ]
+    if remote and config.remote_in_background:
+        scanners.append(BackgroundScanner(remote))
+    else:
+        scanners.extend(remote)
 
     scanner: Scanner = scanners[0] if len(scanners) == 1 else MultiSubnetScanner(scanners)
     audit_logger = AuditLogger(config.audit_log_path)

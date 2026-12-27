@@ -1,3 +1,4 @@
+import errno
 import ipaddress
 import os
 import re
@@ -84,6 +85,13 @@ class Scanner(ABC):
     @abstractmethod
     def scan(self) -> list[Device]:
         pass
+
+    def pending_subnets(self) -> set[str]:
+        """Redes de las que todavía no hay ningún resultado."""
+        return set()
+
+    def stop(self) -> None:
+        """Interrumpe un recorrido en curso, si se puede."""
 
 
 class ArpScanner(Scanner):
@@ -303,13 +311,19 @@ class L3Scanner(Scanner):
             raise ValueError(f"Subred inválida o rango demasiado amplio: {subnet}")
         self.subnet = subnet
         self.probe_ports = probe_ports
+        self._stop = threading.Event()
         self.timeout = timeout
         self.max_workers = max_workers
         self.profiler = profiler
         self.profile_ports = profile_ports
 
+    def stop(self) -> None:
+        self._stop.set()
+
     def _probe_host(self, ip: str) -> Optional[tuple[str, float, tuple[int, ...]]]:
         """Prueba si un host responde en puertos comunes y mide latencia en ms."""
+        if self._stop.is_set():
+            return None
         open_ports: list[int] = []
         first_latency: Optional[float] = None
 
@@ -324,14 +338,14 @@ class L3Scanner(Scanner):
                 # 0 = puerto abierto; ECONNREFUSED también confirma que el host está vivo
                 if err == 0:
                     open_ports.append(port)
-                    if first_latency is None:
-                        first_latency = elapsed_ms
+                if err in (0, errno.ECONNREFUSED) and first_latency is None:
+                    first_latency = elapsed_ms
             except OSError:
                 continue
             finally:
                 sock.close()
 
-        if open_ports and first_latency is not None:
+        if first_latency is not None:
             return ip, first_latency, tuple(open_ports)
         return None
 
@@ -397,6 +411,56 @@ class L3Scanner(Scanner):
             )
 
         return devices
+
+
+class BackgroundScanner(Scanner):
+    """Recorre redes lentas en su propio hilo y entrega siempre el último resultado.
+
+    Una /24 remota tarda unos 15 segundos y una /16, cerca de una hora: hacerlo dentro del
+    ciclo dejaría sin actualizar la red principal.
+    """
+
+    def __init__(self, scanners: list[Scanner], pause: float = 300.0):
+        self._scanners = scanners
+        self._pause = pause
+        self._results: dict[int, list[Device]] = {}
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+
+    def scan(self) -> list[Device]:
+        with self._lock:
+            if self._thread is None and not self._stop.is_set():
+                self._thread = threading.Thread(target=self._run, name="lanmon-remote-scan", daemon=True)
+                self._thread.start()
+            return [dev for found in self._results.values() for dev in found]
+
+    def pending_subnets(self) -> set[str]:
+        """Redes sin su primer resultado: sus equipos no están ausentes, aún no se sabe."""
+        with self._lock:
+            return {
+                scanner.subnet
+                for i, scanner in enumerate(self._scanners)
+                if i not in self._results and isinstance(scanner, L3Scanner)
+            }
+
+    def stop(self) -> None:
+        self._stop.set()
+        for scanner in self._scanners:
+            scanner.stop()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            for i, scanner in enumerate(self._scanners):
+                try:
+                    found = scanner.scan()
+                except Exception:
+                    continue  # se conserva el resultado anterior y se reintenta después
+                if self._stop.is_set():
+                    return
+                with self._lock:
+                    self._results[i] = found
+            self._stop.wait(self._pause)
 
 
 class LocalHostScanner(Scanner):
@@ -568,6 +632,13 @@ class MultiSubnetScanner(Scanner):
 
     def __init__(self, scanners: list[Scanner]):
         self.scanners = list(scanners)
+
+    def pending_subnets(self) -> set[str]:
+        return {subnet for scanner in self.scanners for subnet in scanner.pending_subnets()}
+
+    def stop(self) -> None:
+        for scanner in self.scanners:
+            scanner.stop()
 
     def scan(self) -> list[Device]:
         """Ejecuta todos los escáneres configurados consolidando por IP/MAC."""

@@ -4,13 +4,14 @@ import subprocess
 import threading
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Any, Optional
 
 from lanmon.core.event_bus import EventBus
 from lanmon.security.audit_log import AuditLogger
 from lanmon.traffic.analyzer import TrafficAnalyzer
+from lanmon.traffic.scan_detector import is_local_ip
 from lanmon.traffic.frames import (
     PROTO_ICMP,
     PROTO_TCP,
@@ -65,6 +66,22 @@ _WELL_KNOWN_UDP_PORTS: dict[int, str] = {
     1900: "SSDP",
     5353: "mDNS",
 }
+
+
+# Un escaneo crea miles de conexiones de un paquete: a partir de aquí no se listan más.
+MAX_FLOWS = 5000
+MAX_REMOTE_IPS = 2000
+
+
+@dataclass
+class Flow:
+    """Una conexión con sus puertos. El origen es quien la inicia, hasta donde se puede saber."""
+    src_ip: str
+    src_port: Optional[int]
+    dst_ip: str
+    dst_port: Optional[int]
+    protocol: str
+    bytes_count: int = 0
 
 
 @dataclass
@@ -143,6 +160,18 @@ def _protocol_name(proto: int, src_port: Optional[int], dst_port: Optional[int])
     return names.get(dst_port) or names.get(src_port) or other
 
 
+def _sent_by_client(proto: int, src_port: Optional[int], dst_port: Optional[int], tcp_flags: int) -> bool:
+    """Deduce si el paquete va de quien inició la conexión hacia el servicio."""
+    if src_port is None or dst_port is None:
+        return True
+    if proto == PROTO_TCP and tcp_flags & 0x02:
+        return not tcp_flags & 0x10  # SYN lo envía el cliente; SYN+ACK, el servicio
+    known = _WELL_KNOWN_TCP_PORTS if proto == PROTO_TCP else _WELL_KNOWN_UDP_PORTS
+    if (dst_port in known) != (src_port in known):
+        return dst_port in known
+    return src_port >= dst_port
+
+
 def _read_l4(packet: Any) -> tuple[int, Optional[int], Optional[int], int]:
     """Lee (protocolo, puerto origen, puerto destino, flags TCP) de un paquete de Scapy."""
     if TCP is not None and packet.haslayer(TCP):
@@ -181,6 +210,9 @@ class Sniffer:
         self._lock = threading.Lock()
         self._stats: dict[str, TrafficStats] = defaultdict(TrafficStats)
         self._dns_queries: list[dict[str, Any]] = []
+        self._flows: dict[tuple[Any, ...], Flow] = {}
+        # Direcciones privadas de fuera de lo monitoreado: delatan otras subredes.
+        self._remote_ips: set[str] = set()
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._helper_proc: Optional[subprocess.Popen[bytes]] = None
@@ -344,12 +376,22 @@ class Sniffer:
                 if ttl is not None:
                     s.last_ttl = ttl
 
+            elif (
+                proto != PROTO_ICMP  # los avisos de los routers del camino no son equipos
+                and is_local_ip(src_ip)
+                and len(self._remote_ips) < MAX_REMOTE_IPS
+            ):
+                self._remote_ips.add(src_ip)
+
             if track_dst:
                 d = self._stats[dst_ip]
                 d.rx_bytes += pkt_len
                 d.rx_packets += 1
                 d.protocols[protocol] = d.protocols.get(protocol, 0) + pkt_len
                 d.peers[src_ip] = d.peers.get(src_ip, 0) + pkt_len
+
+            if track_src or track_dst:
+                self._add_to_flow(src_ip, src_port, dst_ip, dst_port, proto, tcp_flags, protocol, pkt_len)
 
             if dns and dns[0] and track_src:
                 self._dns_queries.append(
@@ -366,6 +408,48 @@ class Sniffer:
                 timestamp=now,
                 is_connection_attempt=_is_connection_attempt(proto, src_port, dst_port, tcp_flags),
             )
+
+    def _add_to_flow(
+        self,
+        src_ip: str,
+        src_port: Optional[int],
+        dst_ip: str,
+        dst_port: Optional[int],
+        proto: int,
+        tcp_flags: int,
+        protocol: str,
+        pkt_len: int,
+    ) -> None:
+        """Suma el paquete a su conexión; ida y vuelta cuentan juntas. Requiere self._lock."""
+        sent = (src_ip, src_port, dst_ip, dst_port, proto)
+        reply = (dst_ip, dst_port, src_ip, src_port, proto)
+        is_syn = proto == PROTO_TCP and bool(tcp_flags & 0x02)
+        flow = None if is_syn else self._flows.get(sent) or self._flows.get(reply)
+        if flow is None:
+            # Un SYN aclara el sentido, aunque antes se hubiera deducido al revés.
+            key, opposite = (
+                (sent, reply) if _sent_by_client(proto, src_port, dst_port, tcp_flags) else (reply, sent)
+            )
+            flow = self._flows.get(key)
+            if flow is None:
+                wrong = self._flows.pop(opposite, None) if key != opposite else None
+                if len(self._flows) >= MAX_FLOWS:
+                    return
+                flow = self._flows[key] = Flow(*key[:4], protocol, wrong.bytes_count if wrong else 0)
+        flow.bytes_count += pkt_len
+
+    def get_flows(self, reset: bool = False) -> list[Flow]:
+        """Devuelve las conexiones vistas, con sus puertos."""
+        with self._lock:
+            flows = [replace(flow) for flow in self._flows.values()]
+            if reset:
+                self._flows.clear()
+            return flows
+
+    def get_remote_ips(self) -> set[str]:
+        """Equipos privados que enviaron tráfico desde redes que no se monitorean."""
+        with self._lock:
+            return set(self._remote_ips)
 
     def get_stats(self, reset: bool = False) -> dict[str, TrafficStats]:
         """Devuelve una copia segura de las estadísticas por IP."""

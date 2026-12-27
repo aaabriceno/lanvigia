@@ -6,7 +6,7 @@ import shutil
 import signal
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -40,6 +40,8 @@ class CliConfig:
     subnets: list[str]
     l3_subnets: list[str]
     profile_ports: bool
+    scan_ports: list[int] = field(default_factory=list)
+    remote_in_background: bool = True
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -244,6 +246,7 @@ def main(argv: Optional[list[str]] = None, stop: Optional[StopSignal] = None) ->
             subnets=_parse_subnets_arg(args.subnets),
             l3_subnets=_parse_subnets_arg(args.l3_subnets),
             profile_ports=args.profile_ports,
+            remote_in_background=not args.once,
         )
         key = resolve_db_key(config.db_path)
         bus = EventBus()

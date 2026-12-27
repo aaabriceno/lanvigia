@@ -74,11 +74,44 @@
     registered: "Todos los equipos vistos alguna vez, conectados o no.",
     protocols: "Tipo de tráfico observado (capas 4 y 7 del modelo OSI).",
     dns: "Nombres de sitios que los equipos preguntaron por DNS sin cifrar.",
-    flows: "Pares de equipos que intercambiaron datos en el último ciclo.",
+    flows: "Conexiones del último ciclo, con sus puertos. El origen es quien la inició; el puerto del destino suele indicar el servicio.",
     external: "Direcciones fuera de tu red con las que se comunican tus equipos.",
     latency: "Tiempo que tarda el equipo en responder. Menos es mejor.",
     mac: "Identificador de la tarjeta de red.",
   };
+
+  const PROTOCOLS = new Map([
+    ["TCP-Other", "TCP"],
+    ["UDP-Other", "UDP"],
+    ["Other", "Otro"],
+  ]);
+
+  // "192.0.2.10:443"; sin puerto (por ejemplo, un ping) solo la dirección.
+  const endpoint = (ip, port) => (port === null || port === undefined ? ip : `${ip}:${port}`);
+
+  const SUBNET_STATUS = new Map([
+    ["scanned", "Se escanea"],
+    ["pending", "Primer escaneo en curso"],
+    ["found", "Sin escanear"],
+    ["ignored", "Ignorada"],
+    ["too_big", "Demasiado grande"],
+  ]);
+
+  const SUBNET_SOURCES = new Map([
+    ["interface", "Conectada a este equipo"],
+    ["route", "En las rutas del sistema"],
+    ["traffic", "Vista en el tráfico"],
+    ["manual", "Añadida por ti"],
+  ]);
+
+  const ipNumber = (ip) => ip.split(".").reduce((total, part) => total * 256 + Number(part), 0);
+
+  function inSubnet(ip, cidr) {
+    if (!/^\d+(\.\d+){3}$/.test(ip || "")) return false;
+    const [base, prefix] = cidr.split("/");
+    const size = 2 ** (32 - Number(prefix));
+    return Math.floor(ipNumber(ip) / size) === Math.floor(ipNumber(base) / size);
+  }
 
   const lookup = (map) => (value) => map.get(value) ?? value;
 
@@ -132,6 +165,11 @@
     eventType: lookup(EVENTS),
     alertType: lookup(ALERTS),
     severity: lookup(SEVERITIES),
+    protocol: lookup(PROTOCOLS),
+    endpoint,
+    subnetStatus: lookup(SUBNET_STATUS),
+    subnetSource: lookup(SUBNET_SOURCES),
+    inSubnet,
     nameSource: lookup(NAME_SOURCES),
     behavior,
     relativeTime,

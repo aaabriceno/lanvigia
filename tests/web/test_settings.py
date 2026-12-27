@@ -230,3 +230,21 @@ def test_save_file_uses_the_desktop_dialog(env, tmp_path):
     env.manager.choose_save_path = lambda name: str(tmp_path / "no" / "existe.json")
     assert env.post("/api/save-file", kind="report").status_code == 500
     assert env.post("/api/save-file", kind="/etc/passwd").status_code == 422
+
+
+def test_scan_ports_reach_the_engine_and_survive_a_restart(env):
+    before = _get(env)
+    assert before["scan_ports"] == []
+    assert env.post("/api/settings", scan_ports=[5432, 22, 22]).status_code == 200
+    assert _get(env)["scan_ports"] == [22, 5432]
+    assert env.manager.config.scan_ports == [22, 5432]
+    assert _get(env)["scan_profile"] == before["scan_profile"]
+    assert env.post("/api/settings", scan_ports=list(range(1, 66))).status_code == 400
+    assert env.post("/api/settings", scan_ports=[0]).status_code == 400
+
+
+def test_port_list_for_the_picker(env):
+    ports = env.client.get("/api/ports", headers=HEADERS).json()
+    assert {"port": 5432, "service": "Base de datos PostgreSQL", "common": False} in ports
+    assert sum(p["common"] for p in ports) == 12
+    assert env.client.get("/api/ports").status_code == 401

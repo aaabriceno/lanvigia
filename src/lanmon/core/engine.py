@@ -53,6 +53,7 @@ class LanMonitorEngine:
     def stop(self) -> None:
         """Detiene el sniffer y cierra la base de datos de forma segura."""
         try:
+            self.scanner.stop()
             self.sniffer.stop()
         finally:
             if self.audit_logger is not None:
@@ -78,7 +79,7 @@ class LanMonitorEngine:
 
         # 2. Tracking de ciclo de vida e identidad
         try:
-            events = self.tracker.update(devices, now=ts)
+            events = self.tracker.update(devices, now=ts, pending_subnets=self.scanner.pending_subnets())
         except Exception as exc:
             if self.audit_logger is not None:
                 self.audit_logger.log("tracker_error", error=str(exc))
@@ -86,11 +87,12 @@ class LanMonitorEngine:
         # 3. Extracción de métricas de tráfico y consultas DNS de la ventana
         traffic_stats = self.sniffer.get_stats(reset=True)
         dns_queries = self.sniffer.get_dns_queries(reset=True)
+        flows = self.sniffer.get_flows(reset=True)
 
         # 4. Análisis de líneas base, picos anómalos y resumen de patrones
         self.analyzer.evaluate_interval(traffic_stats, timestamp=ts)
         pending_alerts = self.analyzer.drain_pending_alerts()
-        summary = self.analyzer.summarize_patterns(traffic_stats, timestamp=ts)
+        summary = self.analyzer.summarize_patterns(traffic_stats, timestamp=ts, flows=flows)
 
         # 5. Persistencia cifrada de muestras, DNS y todas las alertas nuevas
         try:

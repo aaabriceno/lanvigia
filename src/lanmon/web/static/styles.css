@@ -1424,6 +1424,103 @@ body {
 [data-swatch="pink"] { background: #be185d; }
 
 .profiles,
+/* Con poco ancho, una lista debajo de la otra: así no se corta el puerto de destino. */
+#tab-traffic {
+  container-type: inline-size;
+}
+
+@container (max-width: 1100px) {
+  #tab-traffic .split-2col {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.subnet-view {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow: auto;
+}
+
+.subnet-view ul {
+  margin: 0;
+  padding: 0 0 0 18px;
+  border-left: 1px solid var(--border-strong);
+  list-style: none;
+}
+
+#subnet-tree > ul {
+  margin-top: 10px;
+  padding-left: 0;
+  border-left: none;
+}
+
+.subnet-node,
+.router-node {
+  margin: 6px 0;
+}
+
+.router-node {
+  padding: 4px 0 0 8px;
+}
+
+.subnet-node > details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+}
+
+.subnet-node summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.subnet-node summary::before {
+  content: "▸";
+  color: var(--text-muted);
+}
+
+.subnet-node details[open] > summary::before {
+  content: "▾";
+}
+
+.subnet-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.subnet-devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 6px;
+  padding: 0 10px 10px;
+}
+
+.subnet-devices .tb-btn {
+  justify-content: flex-start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.port-picker summary {
+  cursor: pointer;
+  color: var(--text-dim);
+  font-size: var(--ctl-font);
+}
+
+.port-picker .check-grid {
+  max-height: 260px;
+  margin-top: 8px;
+  overflow-y: auto;
+}
+
 .check-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));

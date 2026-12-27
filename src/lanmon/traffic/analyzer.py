@@ -54,6 +54,8 @@ class TrafficPatternSummary:
     top_talkers: list[dict[str, Any]]
     active_conversations: list[tuple[str, str, int]]
     behavior_by_ip: dict[str, str]
+    # Conexiones con sus puertos (sniffer.Flow), de mayor a menor volumen.
+    connections: list[Any] = field(default_factory=list)
 
 
 class TrafficAnalyzer:
@@ -452,6 +454,8 @@ class TrafficAnalyzer:
         stats: dict[str, Any],
         timestamp: Optional[float] = None,
         top_n: int = 10,
+        flows: Optional[list[Any]] = None,
+        top_connections: int = 100,
     ) -> TrafficPatternSummary:
         """Construye un resumen global entendible de tráfico, protocolos y flujos."""
         now = time.time() if timestamp is None else timestamp
@@ -510,6 +514,7 @@ class TrafficAnalyzer:
             top_talkers=talkers[:top_n],
             active_conversations=conversations[:top_n],
             behavior_by_ip=behavior_by_ip,
+            connections=sorted(flows or [], key=lambda f: f.bytes_count, reverse=True)[:top_connections],
         )
 
     def get_recent_alerts(self, limit: int = 50) -> list[AnomalyAlert]:

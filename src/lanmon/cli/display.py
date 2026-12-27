@@ -133,7 +133,15 @@ def render(
                 for proto, b in list(summary.protocol_breakdown.items())[:8]
             ]
             lines.append("  Protocolos: " + " | ".join(proto_parts))
-        if summary.active_conversations:
+        if summary.connections:
+            lines.append("  Conexiones principales (origen -> destino):")
+            for flow in summary.connections[:8]:
+                origin = flow.src_ip if flow.src_port is None else f"{flow.src_ip}:{flow.src_port}"
+                target = flow.dst_ip if flow.dst_port is None else f"{flow.dst_ip}:{flow.dst_port}"
+                lines.append(
+                    f"    {origin:<21} -> {target:<21} {flow.protocol} ({_format_bytes(flow.bytes_count)})"
+                )
+        elif summary.active_conversations:
             conv_parts = [
                 f"{src} <-> {dst} ({_format_bytes(vol)})"
                 for src, dst, vol in summary.active_conversations[:5]

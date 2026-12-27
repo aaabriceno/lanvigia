@@ -7,7 +7,7 @@ import os
 import secrets
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 from urllib.parse import urlparse
@@ -23,12 +23,13 @@ from lanmon.core.engine import EngineCycleSnapshot, LanMonitorEngine
 from lanmon.core.event_bus import BusMessage, EventBus
 from lanmon.core.factory import default_engine_factory
 from lanmon.core.identity_service import AnalysisInProgress, IdentityService
-from lanmon.discovery.profiler import discover_local_subnets, is_randomized_mac
+from lanmon.core.subnet_service import SubnetService
+from lanmon.discovery.profiler import COMMON_PROFILE_PORTS, discover_local_subnets, is_randomized_mac
 from lanmon.discovery.scanner import (
     Device,
     validate_subnet,
 )
-from lanmon.discovery.services import service_name
+from lanmon.discovery.services import SERVICE_NAMES, service_name
 from lanmon.security.keyring_store import (
     KeyManager,
     get_default_audit_log_path,
@@ -49,6 +50,7 @@ from lanmon.web.settings_store import (
     SettingsStore,
     validate_changes,
 )
+from lanmon.web.subnet_view import subnet_state
 from lanmon.web.ui_prefs import UiPrefsStore
 
 
@@ -74,6 +76,8 @@ class WebAppConfig:
     l3_subnets: list[str] = field(default_factory=list)
     interval: float = 10.0
     profile_ports: bool = False
+    scan_ports: list[int] = field(default_factory=list)
+    remote_in_background: bool = True
     host: str = "127.0.0.1"
     port: int = 8420
     session_token: str = field(default_factory=lambda: secrets.token_urlsafe(32))
@@ -106,6 +110,11 @@ class LabelRequest(BaseModel):
     is_known: bool = False
 
 
+class SubnetRequest(BaseModel):
+    cidr: str = Field(..., max_length=18)
+    action: Literal["scan", "stop", "ignore", "restore"]
+
+
 class ResetRequest(BaseModel):
     section: str = Field(..., max_length=32)
 
@@ -119,7 +128,7 @@ class SaveFileRequest(BaseModel):
 
 
 # Ajustes que además forman parte de la configuración del motor.
-_ENGINE_SETTINGS = ("interval", "profile_ports", "l3_subnets")
+_ENGINE_SETTINGS = ("interval", "profile_ports", "scan_ports", "l3_subnets")
 _PURGE_EVERY_SECONDS = 3600.0
 
 
@@ -213,6 +222,8 @@ class LanMonitorSessionManager:
         self._running = False
         self._scanning_now = False
         self._last_error: Optional[str] = None
+
+        self._subnets: Optional[SubnetService] = None
 
         self._stop_event = threading.Event()
         self._scan_trigger = threading.Event()
@@ -340,6 +351,14 @@ class LanMonitorSessionManager:
         self._last_error = None
         self._identity = IdentityService(db=engine.db, event_bus=bus, audit_logger=engine.audit_logger)
         self._identity.start()
+        self._subnets = SubnetService(
+            db=engine.db,
+            event_bus=bus,
+            approved=self.config.l3_subnets,
+            remote_ips=engine.sniffer.get_remote_ips,
+            audit_logger=engine.audit_logger,
+        )
+        self._subnets.start()
         self._unsubscribe_bus = bus.subscribe("*", self._on_bus_message)
 
         if mode == "l2_raw":
@@ -387,6 +406,9 @@ class LanMonitorSessionManager:
             if self._identity is not None:
                 self._identity.stop()
                 self._identity = None
+            if self._subnets is not None:
+                self._subnets.stop()
+                self._subnets = None
             if self._engine is not None:
                 try:
                     self._engine.stop()
@@ -394,6 +416,35 @@ class LanMonitorSessionManager:
                     pass
                 self._engine = None
             self._db_key = None
+
+    def _automatic_subnets(self) -> list[str]:
+        """Redes que el motor escanea sin que el usuario las haya añadido."""
+        if self.config.subnets:
+            return list(self.config.subnets)
+        ifaces = [i for i in discover_local_subnets() if self.config.interface in (None, i.name)]
+        return [iface.subnet for iface in ifaces[:1]]
+
+    def update_subnet(self, cidr: str, action: str) -> None:
+        """Aplica la decisión del usuario sobre una subred encontrada."""
+        with self._lock:
+            if self._engine is None:
+                raise DeviceActionError(409, "Desbloquea la base de datos primero.")
+            db = self._engine.db
+            approved = list(self.config.l3_subnets)
+        if cidr not in approved and all(row["cidr"] != cidr for row in db.get_subnets()):
+            raise DeviceActionError(404, "Subred desconocida.")
+        if action in ("ignore", "restore"):
+            db.set_subnet_ignored(cidr, action == "ignore")
+            return
+        if action == "scan" and cidr not in approved:
+            db.set_subnet_ignored(cidr, False)
+            approved.append(cidr)
+        elif action == "stop" and cidr in approved:
+            approved.remove(cidr)
+        try:
+            self.apply_settings({"l3_subnets": approved})
+        except ValueError as exc:
+            raise DeviceActionError(400, str(exc)) from exc
 
     def trigger_scan_now(self) -> bool:
         with self._lock:
@@ -454,6 +505,7 @@ class LanMonitorSessionManager:
         interval: Optional[float] = None,
         profile_ports: Optional[bool] = None,
         l3_subnets: Optional[list[str]] = None,
+        scan_ports: Optional[list[int]] = None,
     ) -> dict[str, Any]:
         if l3_subnets is not None:
             for sub in l3_subnets:
@@ -468,6 +520,9 @@ class LanMonitorSessionManager:
                 if profile_ports is not None and profile_ports != self.config.profile_ports:
                     self.config.profile_ports = bool(profile_ports)
                     needs_rebuild = True
+                if scan_ports is not None and list(scan_ports) != self.config.scan_ports:
+                    self.config.scan_ports = list(scan_ports)
+                    needs_rebuild = needs_rebuild or self.config.profile_ports
                 if l3_subnets is not None and list(l3_subnets) != self.config.l3_subnets:
                     self.config.l3_subnets = list(l3_subnets)
                     needs_rebuild = True
@@ -582,6 +637,7 @@ class LanMonitorSessionManager:
                         "protocol_breakdown": {},
                         "top_talkers": [],
                         "active_conversations": [],
+                        "connections": [],
                         "behavior_by_ip": {},
                     },
                     "events": [],
@@ -699,6 +755,7 @@ class LanMonitorSessionManager:
                         {"src": s, "dst": d, "bytes": b}
                         for s, d, b in snapshot.summary.active_conversations
                     ],
+                    "connections": [asdict(flow) for flow in snapshot.summary.connections],
                     "behavior_by_ip": dict(snapshot.summary.behavior_by_ip),
                 }
                 if snapshot
@@ -711,6 +768,7 @@ class LanMonitorSessionManager:
                     "protocol_breakdown": {},
                     "top_talkers": [],
                     "active_conversations": [],
+                    "connections": [],
                     "behavior_by_ip": {},
                 }
             )
@@ -738,9 +796,20 @@ class LanMonitorSessionManager:
                 for iface in discover_local_subnets()
             ]
 
+            subnets = subnet_state(
+                rows=db.get_subnets(),
+                approved=self.config.l3_subnets,
+                automatic=self._automatic_subnets(),
+                pending=engine.scanner.pending_subnets(),
+                devices=enriched_devices,
+                alert_ips=[a.get("source_ip") for a in alerts],
+                gateway=self._subnets.gateway if self._subnets is not None else None,
+            )
+
             return {
                 "unlocked": True,
                 "status": status,
+                "subnets": subnets,
                 "local_interfaces": local_ifaces,
                 "last_scan_ts": snapshot.timestamp if snapshot else None,
                 "devices": enriched_devices,
@@ -1051,6 +1120,14 @@ def create_app(
             raise HTTPException(status_code=400, detail="Sección desconocida.")
         return manager.apply_settings({key: DEFAULT_SETTINGS[key] for key in SECTIONS[body.section]})
 
+    @app.get("/api/ports")
+    def api_ports():
+        """Puertos conocidos para elegir en Ajustes; `common` son los del escaneo normal."""
+        return [
+            {"port": port, "service": name, "common": port in COMMON_PROFILE_PORTS}
+            for port, name in SERVICE_NAMES.items()
+        ]
+
     @app.get("/api/settings/export")
     def api_export_settings():
         return _settings_document()
@@ -1074,6 +1151,15 @@ def create_app(
             return {"deleted": manager.clear_history()}
         except DeviceActionError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    @app.post("/api/subnets")
+    def api_subnet_action(body: SubnetRequest):
+        """Escanear, dejar de escanear, ignorar o recuperar una subred encontrada."""
+        try:
+            manager.update_subnet(body.cidr, body.action)
+        except DeviceActionError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        return {"ok": True}
 
     @app.post("/api/capture/enable")
     def api_enable_capture():

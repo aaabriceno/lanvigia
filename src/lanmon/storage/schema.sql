@@ -63,6 +63,17 @@ CREATE TABLE IF NOT EXISTS dns_queries (
     timestamp REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS subnets (
+    cidr TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    gateway TEXT,
+    is_exact INTEGER NOT NULL DEFAULT 1,
+    hops_json TEXT,
+    ignored INTEGER NOT NULL DEFAULT 0,
+    first_seen REAL NOT NULL,
+    last_seen REAL NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_events_ip_ts ON events (ip, timestamp);
 CREATE INDEX IF NOT EXISTS idx_traffic_ip_ts ON traffic_samples (ip, timestamp);
 CREATE INDEX IF NOT EXISTS idx_anomalies_ts ON anomalies (timestamp);

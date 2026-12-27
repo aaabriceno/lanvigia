@@ -16,8 +16,10 @@ COLUMNS = (
     "mac", "model", "latency",
 )
 MAX_ANALYZE_PORTS = 1024
+# Se prueban en cada equipo y en cada escaneo: una lista larga retrasaría todo.
+MAX_SCAN_PORTS = 64
 
-# Cada perfil fija el intervalo y si se revisan los 12 puertos comunes en cada escaneo.
+# Cada perfil fija el intervalo y si se revisan puertos en cada escaneo.
 SCAN_PROFILES: dict[str, dict[str, Any]] = {
     "soft": {"interval": 60, "profile_ports": False},
     "normal": {"interval": 10, "profile_ports": False},
@@ -31,6 +33,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "scan_profile": "normal",
     "interval": 10,
     "profile_ports": False,
+    "scan_ports": [],  # vacío: los 12 comunes
     "l3_subnets": [],
     "columns": list(COLUMNS[:9]),
     "default_sort": "traffic",
@@ -43,7 +46,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 
 SECTIONS: dict[str, tuple[str, ...]] = {
     "appearance": ("theme", "accent", "density"),
-    "scan": ("scan_profile", "interval", "profile_ports", "l3_subnets", "ask_capture"),
+    "scan": ("scan_profile", "interval", "profile_ports", "scan_ports", "l3_subnets", "ask_capture"),
     "devices": ("columns", "default_sort", "analyze_ports"),
     "alerts": ("muted_alerts", "notify_new_device"),
     "data": ("retention_days",),
@@ -95,14 +98,17 @@ def _columns(value: Any) -> list[str]:
     return _subset(COLUMNS)([*_list(value), "name"])
 
 
-def _ports(value: Any) -> list[int]:
-    ports = _list(value)
-    if any(type(port) is not int or not 1 <= port <= 65535 for port in ports):
-        raise ValueError("los puertos van de 1 a 65535")
-    unique = sorted(set(ports))
-    if len(unique) > MAX_ANALYZE_PORTS:
-        raise ValueError(f"se admiten hasta {MAX_ANALYZE_PORTS} puertos")
-    return unique
+def _ports(limit: int) -> Callable[[Any], list[int]]:
+    def check(value: Any) -> list[int]:
+        ports = _list(value)
+        if any(type(port) is not int or not 1 <= port <= 65535 for port in ports):
+            raise ValueError("los puertos van de 1 a 65535")
+        unique = sorted(set(ports))
+        if len(unique) > limit:
+            raise ValueError(f"se admiten hasta {limit} puertos")
+        return unique
+
+    return check
 
 
 def _subnets(value: Any) -> list[str]:
@@ -123,7 +129,8 @@ _VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "l3_subnets": _subnets,
     "columns": _columns,
     "default_sort": _choice("traffic", "ip", "name"),
-    "analyze_ports": _ports,
+    "analyze_ports": _ports(MAX_ANALYZE_PORTS),
+    "scan_ports": _ports(MAX_SCAN_PORTS),
     "muted_alerts": _subset(ALERT_TYPES),
     "notify_new_device": _boolean,
     "ask_capture": _boolean,
