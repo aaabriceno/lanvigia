@@ -1,0 +1,192 @@
+import json
+import logging
+import math
+import os
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+from lanmon.discovery.scanner import validate_subnet
+
+logger = logging.getLogger(__name__)
+
+ALERT_TYPES = ("arp_spoofing", "broadcast_storm", "port_scan", "beaconing", "traffic_spike")
+COLUMNS = (
+    "status", "name", "ip", "type", "vendor", "services", "download", "upload", "last_seen",
+    "mac", "model", "latency",
+)
+MAX_ANALYZE_PORTS = 1024
+
+# Cada perfil fija el intervalo y si se revisan los 12 puertos comunes en cada escaneo.
+SCAN_PROFILES: dict[str, dict[str, Any]] = {
+    "soft": {"interval": 60, "profile_ports": False},
+    "normal": {"interval": 10, "profile_ports": False},
+    "full": {"interval": 10, "profile_ports": True},
+}
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "theme": "dark",
+    "accent": "blue",
+    "density": "normal",
+    "scan_profile": "normal",
+    "interval": 10,
+    "profile_ports": False,
+    "l3_subnets": [],
+    "columns": list(COLUMNS[:9]),
+    "default_sort": "traffic",
+    "analyze_ports": [],  # vacío: la lista recomendada
+    "muted_alerts": [],
+    "notify_new_device": True,
+    "retention_days": 0,  # 0: conservar siempre
+}
+
+SECTIONS: dict[str, tuple[str, ...]] = {
+    "appearance": ("theme", "accent", "density"),
+    "scan": ("scan_profile", "interval", "profile_ports", "l3_subnets"),
+    "devices": ("columns", "default_sort", "analyze_ports"),
+    "alerts": ("muted_alerts", "notify_new_device"),
+    "data": ("retention_days",),
+}
+
+
+def _choice(*options: Any) -> Callable[[Any], Any]:
+    def check(value: Any) -> Any:
+        # type() evita que True pase por 1 y que una lista rompa la comparación.
+        if not any(type(value) is type(option) and value == option for option in options):
+            raise ValueError("opción no válida")
+        return value
+
+    return check
+
+
+def _boolean(value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError("debe ser verdadero o falso")
+    return value
+
+
+def _interval(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 2 <= value <= 3600:
+        raise ValueError("debe estar entre 2 y 3600 segundos")
+    if not math.isfinite(value):
+        raise ValueError("debe ser un número")
+    return value
+
+
+def _list(value: Any) -> list[Any]:
+    if not isinstance(value, list):
+        raise ValueError("debe ser una lista")
+    return value
+
+
+def _subset(options: tuple[str, ...]) -> Callable[[Any], list[str]]:
+    def check(value: Any) -> list[str]:
+        chosen = _list(value)
+        if any(item not in options for item in chosen):
+            raise ValueError("contiene una opción desconocida")
+        return [option for option in options if option in chosen]
+
+    return check
+
+
+def _columns(value: Any) -> list[str]:
+    # Sin el nombre no se sabría qué equipo es cada fila.
+    return _subset(COLUMNS)([*_list(value), "name"])
+
+
+def _ports(value: Any) -> list[int]:
+    ports = _list(value)
+    if any(type(port) is not int or not 1 <= port <= 65535 for port in ports):
+        raise ValueError("los puertos van de 1 a 65535")
+    unique = sorted(set(ports))
+    if len(unique) > MAX_ANALYZE_PORTS:
+        raise ValueError(f"se admiten hasta {MAX_ANALYZE_PORTS} puertos")
+    return unique
+
+
+def _subnets(value: Any) -> list[str]:
+    subnets = _list(value)
+    for subnet in subnets:
+        if not isinstance(subnet, str) or not validate_subnet(subnet):
+            raise ValueError(f"subred inválida o demasiado amplia: {subnet}")
+    return subnets
+
+
+_VALIDATORS: dict[str, Callable[[Any], Any]] = {
+    "theme": _choice("dark", "light", "system"),
+    "accent": _choice("blue", "violet", "teal", "orange", "pink"),
+    "density": _choice("compact", "normal", "large"),
+    "scan_profile": _choice(*SCAN_PROFILES, "custom"),
+    "interval": _interval,
+    "profile_ports": _boolean,
+    "l3_subnets": _subnets,
+    "columns": _columns,
+    "default_sort": _choice("traffic", "ip", "name"),
+    "analyze_ports": _ports,
+    "muted_alerts": _subset(ALERT_TYPES),
+    "notify_new_device": _boolean,
+    "retention_days": _choice(0, 7, 30, 90, 365),
+}
+
+
+def validate_changes(changes: Any) -> dict[str, Any]:
+    """Valida un conjunto de cambios completo; si algo falla no se acepta ninguno."""
+    if not isinstance(changes, dict):
+        raise ValueError("El formato de los ajustes no es válido.")
+    clean: dict[str, Any] = {}
+    for key, value in changes.items():
+        if key not in _VALIDATORS:
+            raise ValueError(f"Ajuste desconocido: {key}")
+        try:
+            clean[key] = _VALIDATORS[key](value)
+        except ValueError as exc:
+            raise ValueError(f"Valor no válido en «{key}»: {exc}") from exc
+
+    profile = clean.get("scan_profile")
+    if profile in SCAN_PROFILES:
+        clean.update(SCAN_PROFILES[profile])
+    elif profile is None and ("interval" in clean or "profile_ports" in clean):
+        clean["scan_profile"] = "custom"
+    return clean
+
+
+class SettingsStore:
+    """Guarda los ajustes en JSON, legibles antes de desbloquear la base de datos."""
+
+    def __init__(self, path: Path):
+        self._path = Path(path)
+        self._lock = threading.Lock()
+        self._settings = {**DEFAULT_SETTINGS, **self._read()}
+
+    def _read(self) -> dict[str, Any]:
+        """Lee el archivo valor por valor: uno dañado no invalida los demás."""
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return {}
+        clean: dict[str, Any] = {}
+        if isinstance(raw, dict):
+            for key, validator in _VALIDATORS.items():
+                if key in raw:
+                    try:
+                        clean[key] = validator(raw[key])
+                    except ValueError:
+                        logger.warning("Se ignora un ajuste dañado: %s", key)
+        return clean
+
+    def load(self) -> dict[str, Any]:
+        with self._lock:
+            return json.loads(json.dumps(self._settings))  # copia: nadie altera el original
+
+    def update(self, changes: Any) -> dict[str, Any]:
+        clean = validate_changes(changes)
+        with self._lock:
+            self._settings.update(clean)
+            tmp = self._path.with_name(self._path.name + ".tmp")
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                tmp.write_text(json.dumps(self._settings, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, self._path)
+            except OSError as exc:
+                logger.warning("No se pudieron guardar los ajustes: %s", exc)
+        return self.load()

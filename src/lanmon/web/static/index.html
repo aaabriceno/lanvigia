@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="es" data-theme="dark" data-accent="blue" data-density="normal">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="lanmon-token" content="__LANMON_SESSION_TOKEN__" />
+  <title>LAN Monitor</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="app" class="desktop-frame">
+    <!-- Top Desktop Title/Toolbar (40px) -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="app-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="1.5" y="1.5" width="5" height="5" rx="0.8"></rect>
+            <rect x="9.5" y="1.5" width="5" height="5" rx="0.8"></rect>
+            <rect x="5.5" y="9.5" width="5" height="5" rx="0.8"></rect>
+            <path d="M4 6.5V8h8V6.5M8 8v1.5"></path>
+          </svg>
+        </div>
+        <span class="app-name">LAN Monitor</span>
+        <span class="titlebar-divider"></span>
+        <span id="topbar-subtitle" class="titlebar-context mono">Sin sesión</span>
+      </div>
+
+      <div class="titlebar-center">
+        <input
+          id="global-search"
+          type="search"
+          class="toolbar-search"
+          placeholder="Buscar nombre, IP, MAC o sitio (Ctrl+K)"
+          disabled
+        />
+      </div>
+
+      <div class="titlebar-right">
+        <div id="ws-pill" class="conn-indicator">
+          <span class="dot"></span>
+          <span id="ws-pill-text">Desconectado</span>
+        </div>
+        <button id="btn-scan-now" type="button" class="tb-btn tb-btn-primary" disabled>
+          Escanear
+        </button>
+        <button id="btn-export" type="button" class="tb-btn" disabled>
+          Exportar
+        </button>
+        <button id="btn-config" type="button" class="tb-btn" disabled>
+          Ajustes
+        </button>
+        <button id="btn-toggle-inspector" type="button" class="tb-btn" title="Mostrar/ocultar panel inspector" disabled>
+          Inspector
+        </button>
+      </div>
+    </header>
+
+    <!-- Vault / Unlock View -->
+    <main id="unlock-view" class="unlock-workspace hidden">
+      <section class="auth-dialog">
+        <div class="auth-header">
+          <div class="auth-title-row">
+            <h1 id="vault-title">Base de datos cifrada</h1>
+            <span class="mono auth-tag">SQLCipher</span>
+          </div>
+          <p id="vault-desc" class="auth-sub">
+            El inventario local, el registro DNS y las alertas se cifran localmente en disco.
+          </p>
+        </div>
+
+        <div id="vault-auto-box" class="auth-section hidden">
+          <button id="btn-auto-unlock" type="button" class="tb-btn tb-btn-primary auth-btn-full">
+            Iniciar con clave automática del sistema
+          </button>
+          <p class="auth-hint">
+            Genera una clave aleatoria de 256 bits y la almacena en el llavero del sistema operativo.
+          </p>
+        </div>
+
+        <form id="unlock-form" class="auth-section">
+          <div class="field">
+            <label for="unlock-key">Contraseña maestra</label>
+            <input
+              id="unlock-key"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Mínimo 4 caracteres"
+              required
+              minlength="4"
+            />
+          </div>
+          <label class="checkbox-row">
+            <input id="unlock-remember" type="checkbox" checked />
+            <span id="unlock-remember-label">Guardar en el llavero del sistema</span>
+          </label>
+          <div id="unlock-error" class="form-error hidden"></div>
+          <button id="btn-manual-unlock" type="submit" class="tb-btn auth-btn-full">
+            Desbloquear base de datos
+          </button>
+        </form>
+
+        <div id="vault-db-path" class="auth-footer mono"></div>
+      </section>
+    </main>
+
+    <!-- Main Desktop Split Workspace -->
+    <div id="dashboard-view" class="workspace hidden">
+      <!-- Left Persistent Sidebar (Navigation Rail) -->
+      <aside class="sidebar" aria-label="Navegación principal">
+        <div class="sidebar-section-label">SECCIONES</div>
+        <nav class="sidebar-nav" role="tablist">
+          <button class="nav-item active" data-tab="topology" role="tab" aria-selected="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+              <rect x="6" y="1.5" width="4" height="3"></rect>
+              <rect x="1.5" y="11" width="4" height="3"></rect>
+              <rect x="10.5" y="11" width="4" height="3"></rect>
+              <path d="M8 4.5V8M3.5 11V8h9v3"></path>
+            </svg>
+            <span>Mapa de red</span>
+          </button>
+          <button class="nav-item" data-tab="devices" role="tab" aria-selected="false">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+              <rect x="2" y="2.5" width="12" height="8" rx="1"></rect>
+              <path d="M5 13.5h6M8 10.5v3"></path>
+            </svg>
+            <span>Dispositivos</span>
+            <span id="tab-badge-devices" class="nav-count">0</span>
+          </button>
+          <button class="nav-item" data-tab="traffic" role="tab" aria-selected="false">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+              <path d="M1.5 12.5h13M2.5 10l3-4 3 2.5 4.5-6"></path>
+            </svg>
+            <span>Tráfico y DNS</span>
+          </button>
+          <button class="nav-item" data-tab="events" role="tab" aria-selected="false">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+              <path d="M3 4h10M3 8h10M3 12h7"></path>
+            </svg>
+            <span>Eventos</span>
+            <span id="tab-badge-events" class="nav-count">0</span>
+          </button>
+          <button class="nav-item" data-tab="security" role="tab" aria-selected="false">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+              <path d="M8 1.5l5 2v4c0 3.3-2.1 5.7-5 7-2.9-1.3-5-3.7-5-7v-4l5-2z"></path>
+            </svg>
+            <span>Seguridad</span>
+            <span id="tab-badge-alerts" class="nav-count">0</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-divider"></div>
+        <div class="sidebar-section-label">RESUMEN</div>
+        <div class="sidebar-metrics">
+          <div class="sm-row"><span>Conectados</span><strong id="kpi-online" class="mono">0</strong></div>
+          <div class="sm-row"><span data-help="registered">Registrados</span><strong id="kpi-total" class="mono">0</strong></div>
+          <div class="sm-row"><span data-help="random_mac">MAC aleatoria</span><strong id="kpi-mac-meta" class="mono">0</strong></div>
+          <div class="sm-row"><span data-help="download">Descarga</span><strong id="kpi-rx" class="mono">0 B</strong></div>
+          <div class="sm-row"><span data-help="upload">Subida</span><strong id="kpi-tx" class="mono">0 B</strong></div>
+          <div class="sm-row"><span data-help="packets">Paquetes</span><strong id="kpi-packets" class="mono">0</strong></div>
+        </div>
+
+        <div class="sidebar-footer">
+          <button id="priv-pill" type="button" class="priv-box" title="Ver detalles de privilegios">
+            <span class="dot"></span>
+            <span id="priv-pill-text">Verificando...</span>
+          </button>
+          <div id="sidebar-subnets" class="sidebar-subnets mono">—</div>
+        </div>
+      </aside>
+
+      <div id="split-sidebar" class="splitter splitter-v" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Ancho del menú" title="Arrastra para cambiar el tamaño. Doble clic para restaurar."></div>
+
+      <!-- Center Main Viewport -->
+      <main class="main-pane">
+        <div id="mode-banner" class="notice-bar hidden">
+          <div>
+            <strong>Modo limitado:</strong>
+            <span id="mode-banner-text"></span>
+          </div>
+          <button id="btn-open-security-tab" type="button" class="tb-btn">Ver cómo activarlo</button>
+        </div>
+
+        <!-- View 1: 2D Hierarchical Topology + Timeline -->
+        <section id="tab-topology" class="view-pane active">
+          <div class="topo-pane-wrap">
+            <div class="pane-toolbar">
+              <div class="pane-title">Mapa de red</div>
+              <div class="pane-tools">
+                <label class="toggle-inline">
+                  <input id="toggle-external-nodes" type="checkbox" checked />
+                  <span data-help="external">Equipos de Internet</span>
+                </label>
+                <div class="zoom-group">
+                  <button id="btn-zoom-out" type="button" class="tb-btn tb-btn-icon" title="Alejar">-</button>
+                  <span id="zoom-readout" class="zoom-readout mono">100%</span>
+                  <button id="btn-zoom-in" type="button" class="tb-btn tb-btn-icon" title="Acercar">+</button>
+                  <button id="btn-reset-zoom" type="button" class="tb-btn">Ajustar</button>
+                </div>
+              </div>
+            </div>
+            <div id="topology-stage" class="topology-stage">
+              <svg id="topology-svg" class="topology-svg" viewBox="0 0 980 520" preserveAspectRatio="xMidYMid meet"></svg>
+              <div id="topology-empty" class="empty-overlay hidden">
+                Ejecutando descubrimiento inicial de red...
+              </div>
+            </div>
+            <div class="topo-statusbar">
+              <div class="topo-legend">
+                <span><i class="lg-dot lg-router"></i>Router</span>
+                <span><i class="lg-dot lg-monitor"></i>Este equipo</span>
+                <span><i class="lg-dot lg-online"></i>Conectado</span>
+                <span><i class="lg-dot lg-offline"></i>Desconectado</span>
+                <span><i class="lg-dot lg-external"></i>Internet</span>
+                <span><i class="lg-dot lg-alert"></i>Con alerta</span>
+              </div>
+              <span class="topo-hint muted">Arrastra para mover · Rueda para zoom · Clic para inspeccionar</span>
+            </div>
+          </div>
+
+          <div id="split-dock" class="splitter splitter-h" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Alto del panel inferior" title="Arrastra para cambiar el tamaño. Doble clic para restaurar."></div>
+
+          <!-- Lower Rolling Telemetry Dock (GlassWire-style timeline + protocols) -->
+          <div class="lower-dock">
+            <div class="dock-col dock-col-wide">
+              <div class="pane-subhead">
+                <span>Descarga y subida</span>
+                <button id="btn-expand-chart" type="button" class="link-btn">Ampliar</button>
+              </div>
+              <div id="history-chart" class="timeline-box"></div>
+            </div>
+            <div class="dock-col">
+              <div class="pane-subhead">
+                <span data-help="protocols">Tipos de tráfico</span>
+              </div>
+              <div id="protocol-bars" class="dense-list"></div>
+            </div>
+            <div class="dock-col">
+              <div class="pane-subhead">
+                <span>Mayor tráfico</span>
+              </div>
+              <div id="top-talkers-list" class="dense-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 2: Full-Height Master Devices Table -->
+        <section id="tab-devices" class="view-pane hidden">
+          <div class="pane-toolbar">
+            <div class="pane-title">Inventario de dispositivos</div>
+            <div class="pane-tools">
+              <select id="device-status-filter" class="tb-select">
+                <option value="all">Estado: Todos</option>
+                <option value="online">Solo conectados</option>
+                <option value="offline">Solo desconectados</option>
+                <option value="random_mac">MAC aleatoria</option>
+                <option value="known">Marcados como conocidos</option>
+                <option value="not_known">Sin marcar como conocidos</option>
+              </select>
+              <select id="device-sort" class="tb-select">
+                <option value="traffic">Orden: Mayor tráfico</option>
+                <option value="ip">Orden: Dirección IP</option>
+                <option value="name">Orden: Nombre</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-scroll">
+            <table class="grid-table">
+              <thead>
+                <tr id="devices-head"></tr>
+              </thead>
+              <tbody id="devices-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- View 3: Traffic, Flows & DNS -->
+        <section id="tab-traffic" class="view-pane hidden">
+          <div class="split-2col">
+            <div class="pane-box">
+              <div class="pane-subhead">
+                <span data-help="dns">Sitios consultados (DNS)</span>
+                <span class="muted">Los más frecuentes</span>
+              </div>
+              <div class="grid-scroll">
+                <table class="grid-table compact">
+                  <thead>
+                    <tr>
+                      <th>Dominio</th>
+                      <th>Consultas</th>
+                      <th>Última vista</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dns-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="pane-box">
+              <div class="pane-subhead">
+                <span data-help="flows">Conversaciones activas</span>
+                <span class="muted">Origen / Destino</span>
+              </div>
+              <div class="grid-scroll">
+                <table class="grid-table compact">
+                  <thead>
+                    <tr>
+                      <th>Origen</th>
+                      <th>Destino</th>
+                      <th>Volumen</th>
+                    </tr>
+                  </thead>
+                  <tbody id="flows-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- View 4: Lifecycle Events -->
+        <section id="tab-events" class="view-pane hidden">
+          <div class="pane-toolbar">
+            <div class="pane-title">Eventos de la red</div>
+          </div>
+          <div class="grid-scroll">
+            <table class="grid-table compact">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Evento</th>
+                  <th>Dirección IP</th>
+                  <th>Dirección MAC</th>
+                  <th>Detalle</th>
+                </tr>
+              </thead>
+              <tbody id="events-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- View 5: Security & Process Hardening -->
+        <section id="tab-security" class="view-pane hidden">
+          <div class="split-2col">
+            <div class="pane-box">
+              <div class="pane-subhead">
+                <span>Alertas</span>
+              </div>
+              <div id="alerts-list" class="scroll-pad"></div>
+            </div>
+            <div class="pane-box">
+              <div class="pane-subhead">
+                <span>Permisos y protección</span>
+              </div>
+              <div id="security-details" class="scroll-pad"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <div id="split-inspector" class="splitter splitter-v" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Ancho del inspector" title="Arrastra para cambiar el tamaño. Doble clic para restaurar."></div>
+
+      <!-- Docked Right Inspector Pane -->
+      <aside id="inspector-pane" class="inspector-pane" aria-label="Inspector">
+        <div class="inspector-header">
+          <div>
+            <div id="drawer-title" class="inspector-title">Resumen de red</div>
+            <div id="drawer-subtitle" class="inspector-sub mono">Selecciona un nodo o dispositivo</div>
+          </div>
+          <button id="btn-clear-selection" type="button" class="tb-btn hidden">Limpiar</button>
+        </div>
+        <div id="drawer-body" class="inspector-body"></div>
+      </aside>
+    </div>
+
+    <!-- Bottom Status Bar (24px, Wireshark/IDE style) -->
+    <footer class="statusbar">
+      <div class="sb-group">
+        <span id="sb-mode">Modo: —</span>
+        <span class="sb-sep">|</span>
+        <span id="sb-devices">Dispositivos: 0</span>
+        <span class="sb-sep">|</span>
+        <span id="sb-last-scan">Último escaneo: —</span>
+      </div>
+      <div class="sb-group mono">
+        <span id="sb-alerts">Alertas: 0</span>
+      </div>
+    </footer>
+
+    <!-- Expanded history chart -->
+    <div id="chart-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="chart-title">
+      <div class="modal-card modal-chart">
+        <div class="inspector-header">
+          <h2 id="chart-title">Histórico de descarga y subida</h2>
+          <button id="btn-close-chart" type="button" class="tb-btn">Cerrar</button>
+        </div>
+        <div id="history-chart-large" class="timeline-box"></div>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="config-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="config-title">
+      <div class="modal-card modal-settings">
+        <div class="inspector-header">
+          <h2 id="config-title">Ajustes</h2>
+          <input id="settings-search" type="search" class="toolbar-search" placeholder="Buscar ajuste" aria-label="Buscar ajuste" />
+          <button id="btn-close-config" type="button" class="tb-btn">Cerrar</button>
+        </div>
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="Secciones de ajustes">
+            <button type="button" class="nav-item" data-settings-tab="appearance">Apariencia</button>
+            <button type="button" class="nav-item" data-settings-tab="scan">Escaneo</button>
+            <button type="button" class="nav-item" data-settings-tab="devices">Dispositivos</button>
+            <button type="button" class="nav-item" data-settings-tab="alerts">Alertas</button>
+            <button type="button" class="nav-item" data-settings-tab="data">Datos</button>
+            <button type="button" class="nav-item" data-settings-tab="about">Acerca de</button>
+          </nav>
+          <div class="settings-content">
+            <div id="settings-message" class="hidden" role="status"></div>
+            <div id="settings-empty" class="empty-state hidden">Ningún ajuste coincide con la búsqueda.</div>
+            <section data-settings-section="appearance" class="hidden">
+              <h3>Apariencia</h3>
+              <div class="setting" data-keywords="color claro oscuro noche apariencia">
+                <div class="setting-text"><strong>Tema</strong><span>«Sistema» sigue el tema de tu escritorio.</span></div>
+                <div class="segmented" role="radiogroup"><label><input type="radio" name="theme" value="dark" /><span>Oscuro</span></label><label><input type="radio" name="theme" value="light" /><span>Claro</span></label><label><input type="radio" name="theme" value="system" /><span>Sistema</span></label></div>
+              </div>
+              <div class="setting" data-keywords="acento azul violeta">
+                <div class="setting-text"><strong>Color principal</strong><span>Botones, selección y elementos destacados.</span></div>
+                <div class="swatches" role="radiogroup"><label title="Azul"><input type="radio" name="accent" value="blue" aria-label="Azul" /><span class="swatch" data-swatch="blue"></span></label><label title="Violeta"><input type="radio" name="accent" value="violet" aria-label="Violeta" /><span class="swatch" data-swatch="violet"></span></label><label title="Turquesa"><input type="radio" name="accent" value="teal" aria-label="Turquesa" /><span class="swatch" data-swatch="teal"></span></label><label title="Naranja"><input type="radio" name="accent" value="orange" aria-label="Naranja" /><span class="swatch" data-swatch="orange"></span></label><label title="Rosa"><input type="radio" name="accent" value="pink" aria-label="Rosa" /><span class="swatch" data-swatch="pink"></span></label></div>
+              </div>
+              <div class="setting" data-keywords="letra fuente zoom escala pantalla">
+                <div class="setting-text"><strong>Tamaño de la interfaz</strong><span>También con Ctrl + y Ctrl −.</span></div>
+                <div class="zoom-group"><button id="btn-ui-smaller" type="button" class="tb-btn" aria-label="Interfaz más pequeña">A−</button><span id="ui-scale-readout" class="zoom-readout mono">115%</span><button id="btn-ui-larger" type="button" class="tb-btn" aria-label="Interfaz más grande">A+</button></div>
+              </div>
+              <div class="setting" data-keywords="densidad filas">
+                <div class="setting-text"><strong>Tamaño de los botones</strong><span>Cambia el alto de botones, menús y filas.</span></div>
+                <div class="segmented" role="radiogroup"><label><input type="radio" name="density" value="compact" /><span>Compacto</span></label><label><input type="radio" name="density" value="normal" /><span>Normal</span></label><label><input type="radio" name="density" value="large" /><span>Grande</span></label></div>
+              </div>
+            </section>
+            <section data-settings-section="scan" class="hidden">
+              <h3>Escaneo</h3>
+              <form id="config-form">
+              <div class="setting setting-wide" data-keywords="velocidad rapido lento">
+                <div class="setting-text"><strong>Perfil de escaneo</strong><span>Elige uno o ajusta los valores a tu gusto.</span></div>
+                <div class="profiles" role="radiogroup"><label class="profile"><input type="radio" name="scan_profile" value="soft" /><span><strong>Suave</strong><small>Cada 60 segundos. Menos carga en la red.</small></span></label><label class="profile"><input type="radio" name="scan_profile" value="normal" /><span><strong>Normal</strong><small>Cada 10 segundos. Recomendado.</small></span></label><label class="profile"><input type="radio" name="scan_profile" value="full" /><span><strong>Completo</strong><small>Cada 10 segundos y revisa puertos comunes. Más lento.</small></span></label><label class="profile"><input type="radio" name="scan_profile" value="custom" /><span><strong>Personalizado</strong><small>Usa los valores de abajo.</small></span></label></div>
+              </div>
+              <div class="setting" data-keywords="frecuencia tiempo">
+                <div class="setting-text"><strong>Intervalo (segundos)</strong><span>Tiempo entre escaneos, de 2 a 3600.</span></div>
+                <input id="cfg-interval" class="set-input" type="number" min="2" max="3600" step="1" required aria-label="Intervalo en segundos" />
+              </div>
+              <div class="setting" data-keywords="sondeo">
+                <div class="setting-text"><strong>Revisar 12 puertos comunes en cada escaneo</strong><span>22, 53, 80, 139, 443, 445, 515, 631, 3389, 8080, 9100 y 62078. Ayuda a reconocer el tipo de equipo.</span></div>
+                <input id="cfg-profile-ports" type="checkbox" aria-label="Revisar puertos comunes" />
+              </div>
+              <div class="setting setting-wide" data-keywords="subredes l3 cidr">
+                <div class="setting-text"><strong>Otras redes</strong><span>Redes a las que llegas a través de un router, separadas por coma. La más amplia permitida es /16.</span></div>
+                <input id="cfg-l3-subnets" class="set-input" type="text" placeholder="10.10.20.0/24, 172.16.0.0/24" aria-label="Otras redes" />
+              </div>
+                <div class="modal-actions"><button id="btn-save-scan" type="submit" class="tb-btn tb-btn-primary">Guardar escaneo</button></div>
+              </form>
+            </section>
+            <section data-settings-section="devices" class="hidden">
+              <h3>Dispositivos</h3>
+              <div class="setting setting-wide" data-keywords="tabla">
+                <div class="setting-text"><strong>Columnas visibles</strong><span>Se muestran en la sección Dispositivos.</span></div>
+                <div id="set-columns" class="check-grid"><label class="checkbox-row"><input type="checkbox" value="status" /><span>Estado</span></label><label class="checkbox-row"><input type="checkbox" value="name" disabled /><span>Nombre</span></label><label class="checkbox-row"><input type="checkbox" value="ip" /><span>IP</span></label><label class="checkbox-row"><input type="checkbox" value="type" /><span>Tipo</span></label><label class="checkbox-row"><input type="checkbox" value="vendor" /><span>Fabricante</span></label><label class="checkbox-row"><input type="checkbox" value="services" /><span>Servicios</span></label><label class="checkbox-row"><input type="checkbox" value="download" /><span>Descarga</span></label><label class="checkbox-row"><input type="checkbox" value="upload" /><span>Subida</span></label><label class="checkbox-row"><input type="checkbox" value="last_seen" /><span>Última vez</span></label><label class="checkbox-row"><input type="checkbox" value="mac" /><span>MAC</span></label><label class="checkbox-row"><input type="checkbox" value="model" /><span>Modelo</span></label><label class="checkbox-row"><input type="checkbox" value="latency" /><span>Tiempo de respuesta</span></label></div>
+              </div>
+              <div class="setting" data-keywords="ordenar">
+                <div class="setting-text"><strong>Orden inicial</strong><span>Cómo se ordena la lista al abrir la aplicación.</span></div>
+                <select id="set-sort" class="tb-select" aria-label="Orden inicial"><option value="traffic">Mayor tráfico</option><option value="ip">Dirección IP</option><option value="name">Nombre</option></select>
+              </div>
+              <div class="setting setting-wide" data-keywords="servicios escaneo">
+                <div class="setting-text"><strong>Puertos que revisa «Analizar»</strong><span>Vacío usa la lista recomendada de 56 puertos. Admite rangos, por ejemplo 22, 80, 8000-8010.</span></div>
+                <input id="set-ports" class="set-input" type="text" placeholder="Lista recomendada" aria-label="Puertos que revisa Analizar" />
+              </div>
+            </section>
+            <section data-settings-section="alerts" class="hidden">
+              <h3>Alertas</h3>
+              <div class="setting" data-keywords="notificacion">
+                <div class="setting-text"><strong>Avisar cuando aparezca un equipo nuevo</strong><span>Muestra un aviso si se conecta uno que nunca se había visto.</span></div>
+                <input id="set-notify" type="checkbox" aria-label="Avisar de equipos nuevos" />
+              </div>
+              <div class="setting setting-wide" data-keywords="silenciar ocultar">
+                <div class="setting-text"><strong>Alertas visibles</strong><span>Las que desmarques se siguen registrando, pero no se muestran.</span></div>
+                <div id="set-alerts" class="check-grid"><label class="checkbox-row"><input type="checkbox" value="arp_spoofing" /><span>Posible suplantación de equipo</span></label><label class="checkbox-row"><input type="checkbox" value="port_scan" /><span>Escaneo de puertos</span></label><label class="checkbox-row"><input type="checkbox" value="traffic_spike" /><span>Pico de tráfico</span></label><label class="checkbox-row"><input type="checkbox" value="broadcast_storm" /><span>Exceso de mensajes de difusión</span></label><label class="checkbox-row"><input type="checkbox" value="beaconing" /><span>Conexiones periódicas</span></label></div>
+              </div>
+            </section>
+            <section data-settings-section="data" class="hidden">
+              <h3>Datos</h3>
+              <div class="setting" data-keywords="retencion dias espacio">
+                <div class="setting-text"><strong>Conservar el historial</strong><span>Al aplicar un límite se borran el tráfico, los eventos, las alertas y las consultas más antiguas. Tus dispositivos y sus nombres se conservan.</span></div>
+                <div class="zoom-group"><select id="set-retention" class="tb-select" aria-label="Conservar el historial"><option value="0">Siempre</option><option value="365">1 año</option><option value="90">90 días</option><option value="30">30 días</option><option value="7">7 días</option></select><button id="btn-retention" type="button" class="tb-btn" disabled>Aplicar</button></div>
+              </div>
+              <div class="setting" data-keywords="eliminar limpiar">
+                <div class="setting-text"><strong>Borrar todo el historial</strong><span>No se puede deshacer. Conserva los dispositivos y sus nombres.</span></div>
+                <button id="btn-clear-history" type="button" class="tb-btn">Borrar historial</button>
+              </div>
+              <div class="setting" data-keywords="json respaldo">
+                <div class="setting-text"><strong>Copia de los ajustes</strong><span>Guarda tus ajustes en un archivo o cárgalos de otro equipo. No incluye la clave de la base de datos. Importa solo archivos de confianza.</span></div>
+                <div class="zoom-group"><button id="btn-export-settings" type="button" class="tb-btn">Exportar</button><button id="btn-import-settings" type="button" class="tb-btn">Importar</button><input id="import-file" type="file" accept=".json,application/json" class="hidden" /></div>
+              </div>
+            </section>
+            <section data-settings-section="about" class="hidden">
+              <h3>Acerca de</h3>
+              <div class="setting" data-keywords="">
+                <div class="setting-text"><strong>Versión</strong><span>LAN Monitor</span></div>
+                <span id="about-version" class="mono">—</span>
+              </div>
+              <div class="setting" data-keywords="permisos">
+                <div class="setting-text"><strong>Modo de captura</strong><span>Completo permite ver el tráfico. La sección Seguridad explica cómo activarlo.</span></div>
+                <span id="about-mode">—</span>
+              </div>
+              <div class="setting setting-wide" data-keywords="ubicacion archivo">
+                <div class="setting-text"><strong>Base de datos</strong><span>Todo se guarda cifrado en este equipo.</span></div>
+                <span id="about-db" class="mono kv-value">—</span>
+              </div>
+            </section>
+            <div class="modal-actions settings-reset">
+              <button id="btn-reset-section" type="button" class="link-btn">Restaurar esta sección</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  </div>
+  <script src="/static/labels.js"></script>
+  <script src="/static/layout.js"></script>
+  <script src="/static/settings.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

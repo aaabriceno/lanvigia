@@ -1,0 +1,39 @@
+[project]
+name = "lanmon"
+version = "0.1.0"
+description = "Monitor de red local: descubrimiento, tracking y tráfico de dispositivos"
+requires-python = ">=3.10"
+dependencies = [
+    "scapy>=2.5",
+    "psutil>=5.9",
+    "sqlcipher3-binary>=0.5; sys_platform == 'linux'",
+    "sqlcipher3>=0.7; sys_platform != 'linux'",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pywebview>=5.0",
+    "keyring>=25.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+    "pyinstaller>=6.0",
+]
+linux-gui = [
+    "PyQt6>=6.7",
+    "PyQt6-WebEngine>=6.7",
+    "qtpy>=2.4",
+]
+
+[project.scripts]
+lanmon = "lanmon.main:run"
+lanmon-web = "lanmon.web.server:run_web_server"
+lanmon-desktop = "lanmon.desktop.app:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
