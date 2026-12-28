@@ -7,9 +7,11 @@ from typing import Any, Literal, Optional
 
 from lanmon.core.event_bus import EventBus
 from lanmon.own_probes import OwnProbes
+from lanmon.traffic.frames import PROTO_TCP
+from lanmon.traffic.port_policy import PortMonitor, PortPolicy, Violation
 from lanmon.traffic.scan_detector import ScanDetector, ScanEpisode
 
-AlertType = Literal["port_scan", "traffic_spike", "arp_spoofing", "broadcast_storm", "beaconing"]
+AlertType = Literal["port_scan", "traffic_spike", "arp_spoofing", "broadcast_storm", "beaconing", "port_policy"]
 Severity = Literal["low", "medium", "high", "critical"]
 
 # Repeticiones del mismo aviso separadas por menos de esto actualizan el aviso anterior.
@@ -18,6 +20,9 @@ _CLEANUP_EVERY = 60.0
 _FLOW_IDLE = 3600.0
 _MAX_FLOWS = 20_000
 _MAX_ALERTS = 500
+_PORT_POLICY_GAP = 3600.0
+# Con más puertos que estos, un equipo recibe un solo aviso que los reúne.
+_MAX_PORT_ALERTS = 8
 
 
 @dataclass(frozen=True)
@@ -97,6 +102,10 @@ class TrafficAnalyzer:
             arp_threshold=arp_scan_threshold,
         )
 
+        self._ports = PortMonitor()
+        # Lo consulta el capturador en cada paquete: sin tabla activa no hay trabajo extra.
+        self.watches_ports = False
+
         self._lock = threading.Lock()
         # timestamps de paquetes broadcast/multicast
         self._broadcast_timestamps: deque[float] = deque()
@@ -121,6 +130,91 @@ class TrafficAnalyzer:
         """Añade direcciones de este equipo, que pueden cambiar mientras la app está abierta."""
         with self._lock:
             self._own_ips |= ips
+
+    def set_port_policy(self, rules: list[dict[str, str]], watch: list[str]) -> None:
+        """Cambia la tabla de puertos permitidos; sin sentidos que vigilar queda apagada."""
+        policy = PortPolicy(rules, watch)
+        with self._lock:
+            self._ports.set_policy(policy)
+            self.watches_ports = bool(policy.watch)
+
+    def observe_connection(
+        self,
+        src_ip: str,
+        src_port: int,
+        dst_ip: str,
+        dst_port: int,
+        proto: int,
+        is_broadcast: bool = False,
+        timestamp: Optional[float] = None,
+    ) -> None:
+        """Compara con la tabla de puertos un SYN de TCP o cualquier paquete UDP."""
+        now = time.time() if timestamp is None else timestamp
+        with self._lock:
+            if self._ports.is_full:
+                self._ports.cleanup(now)
+            found = self._ports.find_server(src_ip, src_port, dst_ip, dst_port, proto, is_broadcast, now)
+            if found is None:
+                return
+            client, server, port = found
+            if client in self._own_ips and self._own_probes is not None and self._own_probes.is_own(server, port):
+                return
+            self._ports.check(client, server, port, proto, now)
+
+    def _record_violations(self, now: float) -> list[AnomalyAlert]:
+        alerts: list[AnomalyAlert] = []
+        ready = self._ports.take_ready(now, lambda src, dst: self._scans.is_scanning(src, dst, now))
+        for violations in ready:
+            many = len(violations) > _MAX_PORT_ALERTS
+            for batch in [violations] if many else [[v] for v in violations if v.changed]:
+                first = batch[0]
+                what = "many" if many else f"{first.proto}/{first.port}"
+                group = self._open_group(
+                    "port_policy", f"{first.device}|{first.direction}|{what}", now, gap=_PORT_POLICY_GAP
+                )
+                if group is None:
+                    continue  # sigue marcado como cambiado: saldrá en la próxima vuelta
+                if group.occurrences == 1:
+                    group.started_at = min(v.first_seen for v in batch)
+                for violation in batch:
+                    violation.changed = False
+                alerts.append(self._record_alert(self._violation_alert(batch), group))
+        return alerts
+
+    def _violation_alert(self, batch: list[Violation]) -> AnomalyAlert:
+        first = batch[0]
+        device = f"este equipo ({first.device})" if first.device in self._own_ips else first.device
+        place = {"out": " de Internet", "in": " de Internet", "internal": " de la red"}[first.direction]
+        peers = sorted(set().union(*(v.peers for v in batch)))
+        who = f"{peers[0]}{place}" if len(peers) == 1 else f"{len(peers)} direcciones{place}"
+        names = [f"{v.port}/{'TCP' if v.proto == PROTO_TCP else 'UDP'}" for v in batch]
+        if len(batch) == 1:
+            ports = f"por el puerto {names[0]}, que no está permitido"
+        else:
+            rest = f" y {len(names) - 10} más" if len(names) > 10 else ""
+            ports = f"por {len(names)} puertos no permitidos: {', '.join(names[:10])}{rest}"
+        verb = "intentó" if first.direction != "in" or len(peers) == 1 else "intentaron"
+        origin, target = (who, device) if first.direction == "in" else (device, who)
+        text = f"{origin} {verb} conectar con {target} {ports}"
+        metrics: dict[str, Any] = {
+            "direction": first.direction,
+            "ports": names[:50],
+            "port_count": len(names),
+            "attempts": sum(v.attempts for v in batch),
+            "peers": peers[:20],
+        }
+        if len(batch) == 1:
+            metrics["port"] = first.port
+            metrics["protocol"] = "tcp" if first.proto == PROTO_TCP else "udp"
+        return AnomalyAlert(
+            alert_type="port_policy",
+            severity="high" if first.direction == "in" else "medium",
+            source_ip=first.device,
+            source_mac=self._arp_table.get(first.device),
+            description=text[0].upper() + text[1:],
+            timestamp=max(v.last_seen for v in batch),
+            metrics=metrics,
+        )
 
     def _open_group(
         self, alert_type: str, source_key: str, now: float, gap: float = _GROUP_GAP
@@ -199,6 +293,7 @@ class TrafficAnalyzer:
         }
         self._groups = {k: g for k, g in self._groups.items() if now - g.last_seen <= 86_400}
         self._scans.cleanup(now)
+        self._ports.cleanup(now)
 
     def observe_arp(
         self,
@@ -374,7 +469,7 @@ class TrafficAnalyzer:
         stats: dict[str, Any],
         timestamp: Optional[float] = None,
     ) -> list[AnomalyAlert]:
-        """Compara el tráfico de una ventana contra la línea base (EWMA) por IP."""
+        """Compara el tráfico con la línea base (EWMA) por IP y avisa de puertos no permitidos."""
         now = time.time() if timestamp is None else timestamp
         alerts: list[AnomalyAlert] = []
 
@@ -415,6 +510,9 @@ class TrafficAnalyzer:
                 # Actualización EWMA (alpha = 0.3 para adaptarse gradualmente sin perder memoria)
                 new_ewma = float(total_bytes) if count == 0 else (0.3 * total_bytes + 0.7 * ewma)
                 self._baselines[ip] = (count + 1, new_ewma)
+
+            if self.watches_ports:
+                alerts.extend(self._record_violations(now))
 
         return alerts
 

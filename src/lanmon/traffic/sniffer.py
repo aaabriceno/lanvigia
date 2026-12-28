@@ -399,12 +399,22 @@ class Sniffer:
                 )
 
         if self._analyzer is not None:
+            is_broadcast = _is_broadcast_or_multicast(dst_ip, dst_mac)
+            if (
+                self._analyzer.watches_ports
+                and src_port is not None
+                and dst_port is not None
+                and (proto == PROTO_UDP or (proto == PROTO_TCP and tcp_flags & 0x12 == 0x02))  # SYN sin ACK
+            ):
+                self._analyzer.observe_connection(
+                    src_ip, src_port, dst_ip, dst_port, proto, is_broadcast=is_broadcast, timestamp=now
+                )
             self._analyzer.observe_packet(
                 src_ip=src_ip,
                 dst_ip=dst_ip,
                 dst_port=dst_port,
                 protocol=protocol,
-                is_broadcast=_is_broadcast_or_multicast(dst_ip, dst_mac),
+                is_broadcast=is_broadcast,
                 timestamp=now,
                 is_connection_attempt=_is_connection_attempt(proto, src_port, dst_port, tcp_flags),
             )

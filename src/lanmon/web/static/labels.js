@@ -45,6 +45,19 @@
     ["port_scan", "Escaneo de red"],
     ["beaconing", "Conexiones periódicas"],
     ["traffic_spike", "Pico de tráfico"],
+    ["port_policy", "Puerto no permitido"],
+  ]);
+
+  const DIRECTIONS = new Map([
+    ["out", "Hacia Internet"],
+    ["in", "Desde Internet"],
+    ["internal", "Dentro de la red"],
+  ]);
+
+  const RULE_PROTOCOLS = new Map([
+    ["tcp", "TCP"],
+    ["udp", "UDP"],
+    ["both", "TCP y UDP"],
   ]);
 
   const SEVERITIES = new Map([
@@ -166,6 +179,8 @@
     alertType: lookup(ALERTS),
     severity: lookup(SEVERITIES),
     protocol: lookup(PROTOCOLS),
+    direction: lookup(DIRECTIONS),
+    ruleProtocol: lookup(RULE_PROTOCOLS),
     endpoint,
     subnetStatus: lookup(SUBNET_STATUS),
     subnetSource: lookup(SUBNET_SOURCES),

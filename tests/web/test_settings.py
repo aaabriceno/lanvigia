@@ -248,3 +248,19 @@ def test_port_list_for_the_picker(env):
     assert {"port": 5432, "service": "Base de datos PostgreSQL", "common": False} in ports
     assert sum(p["common"] for p in ports) == 12
     assert env.client.get("/api/ports").status_code == 401
+
+
+def test_port_policy_reaches_the_engine(env):
+    analyzer = env.manager._engine.analyzer
+    assert analyzer.watches_ports is False
+    rule = {"direction": "out", "ports": "8010,8000-8009", "protocol": "tcp", "note": ""}
+    saved = env.post("/api/settings", port_watch=["out"], port_rules=[rule]).json()
+    assert saved["port_rules"][0]["ports"] == "8000-8010"
+    assert env.manager._engine.analyzer is analyzer  # sin reiniciar la captura
+    assert analyzer.watches_ports is True
+    assert analyzer._ports.policy.allows("out", 6, 8005)
+    assert not analyzer._ports.policy.allows("out", 6, 443)
+    bad = env.post("/api/settings", port_rules=[{**rule, "ports": "abc"}])
+    assert bad.status_code == 400 and "Puertos permitidos" in bad.json()["detail"]
+    assert env.post("/api/settings/reset", section="ports").json()["port_watch"] == []
+    assert analyzer.watches_ports is False

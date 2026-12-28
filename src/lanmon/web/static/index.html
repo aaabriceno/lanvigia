@@ -420,6 +420,7 @@
             <button type="button" class="nav-item" data-settings-tab="scan">Escaneo</button>
             <button type="button" class="nav-item" data-settings-tab="devices">Dispositivos</button>
             <button type="button" class="nav-item" data-settings-tab="alerts">Alertas</button>
+            <button type="button" class="nav-item" data-settings-tab="ports">Puertos permitidos</button>
             <button type="button" class="nav-item" data-settings-tab="data">Datos</button>
             <button type="button" class="nav-item" data-settings-tab="about">Acerca de</button>
           </nav>
@@ -496,7 +497,28 @@
               </div>
               <div class="setting setting-wide" data-keywords="silenciar ocultar">
                 <div class="setting-text"><strong>Alertas visibles</strong><span>Las que desmarques se siguen registrando, pero no se muestran.</span></div>
-                <div id="set-alerts" class="check-grid"><label class="checkbox-row"><input type="checkbox" value="arp_spoofing" /><span>Posible suplantación de equipo</span></label><label class="checkbox-row"><input type="checkbox" value="port_scan" /><span>Escaneo de red</span></label><label class="checkbox-row"><input type="checkbox" value="traffic_spike" /><span>Pico de tráfico</span></label><label class="checkbox-row"><input type="checkbox" value="broadcast_storm" /><span>Exceso de mensajes de difusión</span></label><label class="checkbox-row"><input type="checkbox" value="beaconing" /><span>Conexiones periódicas</span></label></div>
+                <div id="set-alerts" class="check-grid"><label class="checkbox-row"><input type="checkbox" value="arp_spoofing" /><span>Posible suplantación de equipo</span></label><label class="checkbox-row"><input type="checkbox" value="port_scan" /><span>Escaneo de red</span></label><label class="checkbox-row"><input type="checkbox" value="traffic_spike" /><span>Pico de tráfico</span></label><label class="checkbox-row"><input type="checkbox" value="broadcast_storm" /><span>Exceso de mensajes de difusión</span></label><label class="checkbox-row"><input type="checkbox" value="beaconing" /><span>Conexiones periódicas</span></label><label class="checkbox-row"><input type="checkbox" value="port_policy" /><span>Puerto no permitido</span></label></div>
+              </div>
+            </section>
+            <section data-settings-section="ports" class="hidden">
+              <h3>Puertos permitidos</h3>
+              <div class="setting setting-wide" data-keywords="politica cortafuegos firewall vigilar alerta">
+                <div class="setting-text"><strong>Avisar si se usa un puerto que no está en la tabla</strong><span>Marca qué conexiones vigilar. La aplicación avisa, pero no bloquea nada. Necesita la medición de tráfico.</span></div>
+                <div id="set-port-watch" class="check-grid"><label class="checkbox-row"><input type="checkbox" value="out" /><span>Hacia Internet</span></label><label class="checkbox-row"><input type="checkbox" value="in" /><span>Desde Internet</span></label><label class="checkbox-row"><input type="checkbox" value="internal" /><span>Dentro de la red</span></label></div>
+              </div>
+              <div class="setting setting-wide" data-keywords="reglas tabla tcp udp politica firewall">
+                <div class="setting-text"><strong>Tabla de puertos</strong><span>Lo que no aparece aquí no está permitido. «Desde Internet» empieza vacío: normalmente nadie de fuera debería entrar.</span></div>
+                <form id="port-rule-form" class="port-rule-form">
+                  <select id="rule-direction" class="tb-select" aria-label="Sentido"><option value="out">Hacia Internet</option><option value="in">Desde Internet</option><option value="internal">Dentro de la red</option></select>
+                  <input id="rule-ports" class="set-input" type="text" required placeholder="80, 443, 8000-8010" aria-label="Puertos" />
+                  <select id="rule-protocol" class="tb-select" aria-label="Protocolo"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP y UDP</option></select>
+                  <input id="rule-note" class="set-input" type="text" maxlength="80" placeholder="Nota (opcional)" aria-label="Nota" />
+                  <button type="submit" class="tb-btn tb-btn-primary">Agregar</button>
+                </form>
+                <table class="grid-table compact port-rules">
+                  <thead><tr><th>Sentido</th><th>Puertos</th><th>Protocolo</th><th>Nota</th><th aria-label="Quitar"></th></tr></thead>
+                  <tbody id="port-rules-tbody"></tbody>
+                </table>
               </div>
             </section>
             <section data-settings-section="data" class="hidden">

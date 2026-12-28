@@ -7,10 +7,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 from lanmon.discovery.scanner import validate_subnet
+from lanmon.traffic.port_policy import DEFAULT_RULES, DIRECTIONS, validate_rules
 
 logger = logging.getLogger(__name__)
 
-ALERT_TYPES = ("arp_spoofing", "broadcast_storm", "port_scan", "beaconing", "traffic_spike")
+ALERT_TYPES = ("arp_spoofing", "broadcast_storm", "port_scan", "beaconing", "traffic_spike", "port_policy")
 COLUMNS = (
     "status", "name", "ip", "type", "vendor", "services", "download", "upload", "last_seen",
     "mac", "model", "latency",
@@ -39,6 +40,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "default_sort": "traffic",
     "analyze_ports": [],  # vacío: la lista recomendada
     "muted_alerts": [],
+    "port_watch": [],  # sentidos que se vigilan; vacío: apagado
+    "port_rules": DEFAULT_RULES,
     "notify_new_device": True,
     "ask_capture": True,  # ofrecer la medición de tráfico al abrir
     "retention_days": 0,  # 0: conservar siempre
@@ -49,6 +52,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "scan": ("scan_profile", "interval", "profile_ports", "scan_ports", "l3_subnets", "ask_capture"),
     "devices": ("columns", "default_sort", "analyze_ports"),
     "alerts": ("muted_alerts", "notify_new_device"),
+    "ports": ("port_watch", "port_rules"),
     "data": ("retention_days",),
 }
 
@@ -132,10 +136,16 @@ _VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "analyze_ports": _ports(MAX_ANALYZE_PORTS),
     "scan_ports": _ports(MAX_SCAN_PORTS),
     "muted_alerts": _subset(ALERT_TYPES),
+    "port_watch": _subset(DIRECTIONS),
+    "port_rules": validate_rules,
     "notify_new_device": _boolean,
     "ask_capture": _boolean,
     "retention_days": _choice(0, 7, 30, 90, 365),
 }
+
+
+# Nombres para los mensajes de error que ve el usuario.
+_NAMES = {"port_rules": "Puertos permitidos", "port_watch": "Avisar de puertos"}
 
 
 def validate_changes(changes: Any) -> dict[str, Any]:
@@ -149,7 +159,7 @@ def validate_changes(changes: Any) -> dict[str, Any]:
         try:
             clean[key] = _VALIDATORS[key](value)
         except ValueError as exc:
-            raise ValueError(f"Valor no válido en «{key}»: {exc}") from exc
+            raise ValueError(f"Valor no válido en «{_NAMES.get(key, key)}»: {exc}") from exc
 
     profile = clean.get("scan_profile")
     if profile in SCAN_PROFILES:

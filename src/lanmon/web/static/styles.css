@@ -1623,3 +1623,24 @@ body {
   top: 0;
   opacity: 0;
 }
+
+.port-rule-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.port-rule-form .set-input {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.port-rules td {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.port-rules td:last-child:not([colspan]) {
+  text-align: right;
+  white-space: nowrap;
+}

@@ -41,6 +41,19 @@
     return plain(query).split(/\s+/).every((word) => haystack.includes(word));
   }
 
+  // Indica si la tabla ya permite ese puerto.
+  function allowsPort(rules, { direction, port, protocol }) {
+    return rules.some(
+      (rule) =>
+        rule.direction === direction &&
+        (rule.protocol === protocol || rule.protocol === "both") &&
+        rule.ports.split(",").some((part) => {
+          const [first, last = first] = part.split("-").map(Number);
+          return port >= first && port <= last;
+        })
+    );
+  }
+
   const PROFILES = {
     soft: { interval: 60, profile_ports: false },
     normal: { interval: 10, profile_ports: false },
@@ -76,17 +89,35 @@
     return deps.apiFetch(path, { method: "POST", body: JSON.stringify(body) });
   }
 
+  // Un cambio espera al anterior: si dos llegaran a la vez, el viejo podría pisar al nuevo.
+  // `body` puede ser una función, para partir de lo que haya guardado el cambio anterior.
+  let queue = Promise.resolve();
+  let pending = 0;
+  function send(path, body) {
+    pending++;
+    const run = queue
+      .then(() => post(path, typeof body === "function" ? body() : body))
+      .finally(() => pending--);
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  // Con cambios en espera no se tocan los controles: se perdería lo recién marcado.
+  function fillIfIdle() {
+    if (!pending) fill();
+  }
+
   // Devuelve true si se guardó; en caso de error lo muestra y restaura los controles.
   async function save(changes, okText) {
     hideMessage();
     try {
-      settings = await post("/api/settings", changes);
+      settings = await send("/api/settings", changes);
     } catch (err) {
-      fill();
+      fillIfIdle();
       showMessage(err.message, true);
       return false;
     }
-    fill();
+    fillIfIdle();
     applyLook();
     deps.onChange();
     if (okText) showMessage(okText, false);
@@ -96,7 +127,7 @@
   // Guarda una preferencia que no se edita en esta ventana.
   async function setQuiet(changes) {
     try {
-      settings = await post("/api/settings", changes);
+      settings = await send("/api/settings", changes);
     } catch (err) {
       console.warn("No se pudo guardar la preferencia:", err.message);
     }
@@ -145,6 +176,64 @@
     syncPickers();
   }
 
+  const sameRule = (a, b) => ["direction", "ports", "protocol"].every((key) => a[key] === b[key]);
+
+  function fillPortRules() {
+    const labels = window.LanmonLabels;
+    const order = ["out", "in", "internal"];
+    const body = $("port-rules-tbody");
+    const cell = (text, className = "") => {
+      const td = document.createElement("td");
+      td.textContent = text;
+      td.className = className;
+      return td;
+    };
+    const rows = order.flatMap((direction) => {
+      const rules = settings.port_rules.filter((rule) => rule.direction === direction);
+      if (!rules.length) {
+        const tr = document.createElement("tr");
+        const none = cell("Ningún puerto permitido", "muted");
+        none.colSpan = 4;
+        tr.append(cell(labels.direction(direction)), none);
+        return [tr];
+      }
+      return rules.map((rule) => {
+        const tr = document.createElement("tr");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tb-btn";
+        btn.textContent = "Quitar";
+        btn.setAttribute("aria-label", `Quitar ${labels.direction(direction)}: ${rule.ports}`);
+        btn.addEventListener("click", () => save(() => ({ port_rules: settings.port_rules.filter((r) => !sameRule(r, rule)) })));
+        const action = cell("");
+        action.appendChild(btn);
+        tr.append(
+          cell(labels.direction(direction)),
+          cell(rule.ports, "mono"),
+          cell(labels.ruleProtocol(rule.protocol)),
+          cell(rule.note || "—"),
+          action
+        );
+        return tr;
+      });
+    });
+    body.replaceChildren(...rows);
+  }
+
+  // Desde una alerta: agrega el puerto a la tabla.
+  async function allowPort({ direction, port, protocol }) {
+    const rule = { direction, protocol, ports: String(port), note: "Permitido desde una alerta" };
+    try {
+      settings = await send("/api/settings", () => ({ port_rules: [...settings.port_rules, rule] }));
+      fillIfIdle();
+      toast(`Puerto ${port} permitido. No volverá a avisar.`);
+      return true;
+    } catch (err) {
+      toast(err.message);
+      return false;
+    }
+  }
+
   function fill() {
     ["theme", "accent", "density", "scan_profile"].forEach((name) =>
       radios(name).forEach((r) => (r.checked = r.value === settings[name]))
@@ -159,6 +248,8 @@
     $("set-retention").value = String(settings.retention_days);
     $("btn-retention").disabled = true;
     checkboxes("set-columns").forEach((c) => (c.checked = settings.columns.includes(c.value)));
+    checkboxes("set-port-watch").forEach((c) => (c.checked = settings.port_watch.includes(c.value)));
+    fillPortRules();
     checkboxes("set-alerts").forEach((c) => (c.checked = !settings.muted_alerts.includes(c.value)));
   }
 
@@ -366,6 +457,22 @@
       await save({ muted_alerts: checkboxes("set-alerts").filter((c) => !c.checked).map((c) => c.value) });
       deps.refresh();
     });
+    $("set-port-watch").addEventListener("change", () =>
+      save({ port_watch: checkboxes("set-port-watch").filter((c) => c.checked).map((c) => c.value) })
+    );
+    $("port-rule-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const rule = {
+        direction: $("rule-direction").value,
+        ports: $("rule-ports").value,
+        protocol: $("rule-protocol").value,
+        note: $("rule-note").value,
+      };
+      if (await save(() => ({ port_rules: [...settings.port_rules, rule] }), "Puertos agregados.")) {
+        $("rule-ports").value = "";
+        $("rule-note").value = "";
+      }
+    });
     $("set-notify").addEventListener("change", (ev) => save({ notify_new_device: ev.target.checked }));
 
     $("set-retention").addEventListener("change", (ev) => {
@@ -395,7 +502,7 @@
     $("btn-reset-section").addEventListener("click", async () => {
       hideMessage();
       try {
-        settings = await post("/api/settings/reset", { section });
+        settings = await send("/api/settings/reset", { section });
         if (section === "appearance") window.LanmonLayout.resetScale();
         fill();
         applyLook();
@@ -424,7 +531,7 @@
     deps.onSortChange(settings.default_sort);
   }
 
-  const api = { parsePorts, togglePort, findNewDevices, matchesQuery, init, open, setQuiet, toast, saveFile, current: () => settings };
+  const api = { parsePorts, togglePort, allowsPort, allowPort, findNewDevices, matchesQuery, init, open, setQuiet, toast, saveFile, current: () => settings };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.LanmonSettings = api;
 })();

@@ -105,6 +105,11 @@ class ScanDetector:
             episode.changed = False
         return changed
 
+    def is_scanning(self, src: str, dst: str, now: float) -> bool:
+        """Indica si `dst` es uno de los equipos que `src` está escaneando."""
+        episode = self._active(src, now)
+        return episode is not None and dst in episode.hosts
+
     def cleanup(self, now: float) -> None:
         """Olvida lo que ya quedó fuera de la ventana."""
         cutoff = now - self._window

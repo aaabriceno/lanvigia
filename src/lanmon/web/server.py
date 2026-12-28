@@ -255,6 +255,10 @@ class LanMonitorSessionManager:
         if engine_changes:
             self.update_config(**engine_changes)
         self.settings.update(clean)
+        if "port_watch" in clean or "port_rules" in clean:
+            with self._lock:
+                if self._engine is not None:
+                    self._apply_port_policy(self._engine)
         if "retention_days" in clean:
             with self._lock:
                 engine = self._engine
@@ -262,6 +266,10 @@ class LanMonitorSessionManager:
                 self._next_purge = 0.0
                 self._purge_if_due(engine.db)
         return self.get_settings()
+
+    def _apply_port_policy(self, engine: LanMonitorEngine) -> None:
+        stored = self.settings.load()
+        engine.analyzer.set_port_policy(stored["port_rules"], stored["port_watch"])
 
     def clear_history(self) -> int:
         with self._lock:
@@ -346,6 +354,7 @@ class LanMonitorSessionManager:
         engine, mode = self.engine_factory(self.config, key, bus)
         self._event_bus = bus
         self._engine = engine
+        self._apply_port_policy(engine)
         self._capture_mode = mode
         self._db_key = key
         self._last_error = None

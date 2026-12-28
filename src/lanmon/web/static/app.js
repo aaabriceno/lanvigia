@@ -1428,6 +1428,25 @@
     });
   }
 
+  function portAlertAction(metrics) {
+    const isSingle = Boolean(metrics.port);
+    if (isSingle && settings.allowsPort(settings.current().port_rules, metrics)) {
+      return el("span", "muted", "Ahora está permitido");
+    }
+    const btn = el("button", "tb-btn", isSingle ? "Permitir este puerto" : "Ver puertos permitidos");
+    btn.type = "button";
+    btn.addEventListener("click", async () => {
+      if (!isSingle) {
+        settings.open("ports");
+        return;
+      }
+      btn.disabled = true;
+      await settings.allowPort(metrics);
+      renderAlertsAndSecurity();
+    });
+    return btn;
+  }
+
   function renderAlertsAndSecurity() {
     const alertsBox = $("alerts-list");
     clearEl(alertsBox);
@@ -1454,7 +1473,8 @@
         card.appendChild(el("div", "", a.description));
         const dev = (state.dashboard?.devices || []).find((d) => d.ip === a.source_ip);
         const span = labels.alertSpan(a);
-        if (dev || span) {
+        const isPortAlert = a.alert_type === "port_policy" && settings.current();
+        if (dev || span || isPortAlert) {
           const foot = el("div", "alert-row-foot");
           foot.appendChild(el("span", "muted", span));
           if (dev) {
@@ -1463,6 +1483,7 @@
             btn.addEventListener("click", () => selectDevice(dev.ip, dev.mac));
             foot.appendChild(btn);
           }
+          if (isPortAlert) foot.appendChild(portAlertAction(a.metrics || {}));
           card.appendChild(foot);
         }
         alertsBox.appendChild(card);

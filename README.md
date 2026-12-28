@@ -76,6 +76,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
   - **Escaneo:** perfiles Suave, Normal, Completo o Personalizado, y otras redes.
   - **Dispositivos:** columnas visibles, orden inicial y puertos que revisa «Analizar».
   - **Alertas:** cuáles se muestran y aviso cuando aparece un equipo nuevo.
+  - **Puertos permitidos:** tabla de puertos por sentido (hacia Internet, desde Internet o dentro de la red). Avisa cuando un equipo usa uno que no está en la tabla. Viene apagada y no bloquea nada.
   - **Datos:** cuánto historial conservar, borrarlo, y exportar o importar los ajustes.
 - "Ampliar" abre el histórico de descarga y subida en grande.
 - Los tamaños se conservan entre sesiones.
@@ -85,6 +86,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
 - No todos los equipos anuncian su nombre o modelo.
 - Con MAC aleatoria, habitual en celulares, no se puede saber el fabricante real.
 - Sin permiso de captura (modo limitado) no hay datos de tráfico; actívalo desde el aviso superior.
+- La tabla de puertos permitidos no revisa IPv6, y no detecta un programa malicioso que use un puerto permitido, como el 443.
 - Analiza solo redes propias o en las que tengas autorización.
 
 ## Stack

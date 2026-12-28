@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { parsePorts, togglePort, findNewDevices, matchesQuery } = require("../../../src/lanmon/web/static/settings.js");
+const { allowsPort, parsePorts, togglePort, findNewDevices, matchesQuery } = require("../../../src/lanmon/web/static/settings.js");
 
 test("lee listas y rangos de puertos", () => {
   assert.deepEqual(parsePorts("80, 443 22"), { ports: [22, 80, 443], error: null });
@@ -32,4 +32,18 @@ test("elegir puertos de la lista conserva los escritos a mano", () => {
   assert.equal(togglePort("22, 443", 22, false), "443");
   assert.equal(togglePort("", 80, true), "80");
   assert.equal(togglePort("abc", 80, true), "abc");
+});
+
+test("reconoce si un puerto ya está permitido", () => {
+  const rules = [
+    { direction: "out", ports: "80, 8000-8010", protocol: "tcp" },
+    { direction: "internal", ports: "53", protocol: "both" },
+  ];
+  const allows = (direction, port, protocol) => allowsPort(rules, { direction, port, protocol });
+  assert.ok(allows("out", 80, "tcp"));
+  assert.ok(allows("out", 8005, "tcp"));
+  assert.ok(allows("internal", 53, "udp"));
+  assert.ok(!allows("out", 80, "udp"));
+  assert.ok(!allows("in", 80, "tcp"));
+  assert.ok(!allows("out", 8011, "tcp"));
 });
