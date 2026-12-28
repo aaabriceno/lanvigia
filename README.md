@@ -72,7 +72,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
 - Arrastra los bordes del menú, del panel derecho o del panel inferior para cambiar su tamaño. Doble clic los restaura.
 - `Ctrl +`, `Ctrl -` y `Ctrl 0`, o los botones A− / A+ de Ajustes, cambian el tamaño de toda la interfaz.
 - **Ajustes** reúne las opciones por secciones, con buscador y restauración por sección:
-  - **Apariencia:** tema oscuro (inicial), claro o el del sistema, color principal, y tamaño de la interfaz y de los botones.
+  - **Apariencia:** tema oscuro (inicial), claro o el del sistema, color principal, letra del sistema o IBM Plex Sans, y tamaño de la interfaz y de los botones.
   - **Escaneo:** perfiles Suave, Normal, Completo o Personalizado, y otras redes.
   - **Dispositivos:** columnas visibles, orden inicial y puertos que revisa «Analizar».
   - **Alertas:** cuáles se muestran y aviso cuando aparece un equipo nuevo.
@@ -138,4 +138,4 @@ Los `.exe` todavía no llevan certificado de Windows, así que SmartScreen puede
 
 [MIT](LICENSE): puedes usar, modificar y compartir el código si conservas el aviso de autoría.
 
-La letra de la interfaz es [IBM Plex Sans](https://github.com/IBM/plex), con licencia [SIL OFL 1.1](src/lanmon/web/static/fonts/LICENSE.txt).
+La interfaz usa la letra del sistema e incluye [IBM Plex Sans](https://github.com/IBM/plex), con licencia [SIL OFL 1.1](src/lanmon/web/static/fonts/LICENSE.txt).

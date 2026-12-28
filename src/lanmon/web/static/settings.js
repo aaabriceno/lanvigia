@@ -70,6 +70,7 @@
     const root = document.documentElement.dataset;
     root.theme = settings.theme === "system" ? (systemLight().matches ? "light" : "dark") : settings.theme;
     root.accent = settings.accent;
+    root.font = settings.font;
     root.density = settings.density;
     window.LanmonLayout.refresh();
   }
@@ -235,7 +236,7 @@
   }
 
   function fill() {
-    ["theme", "accent", "density", "scan_profile"].forEach((name) =>
+    ["theme", "accent", "font", "density", "scan_profile"].forEach((name) =>
       radios(name).forEach((r) => (r.checked = r.value === settings[name]))
     );
     fillScan(settings);
@@ -399,7 +400,7 @@
     );
     $("settings-search").addEventListener("input", () => showSection(section));
 
-    ["theme", "accent", "density"].forEach((name) =>
+    ["theme", "accent", "font", "density"].forEach((name) =>
       radios(name).forEach((r) => r.addEventListener("change", () => save({ [name]: r.value })))
     );
     systemLight().addEventListener("change", applyLook);

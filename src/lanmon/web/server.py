@@ -50,6 +50,7 @@ from lanmon.web.settings_store import (
     SettingsStore,
     validate_changes,
 )
+from lanmon.web.system_font import desktop_font
 from lanmon.web.subnet_view import subnet_state
 from lanmon.web.ui_prefs import UiPrefsStore
 
@@ -1009,7 +1010,7 @@ def create_app(
         return response
 
     @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request, token: Optional[str] = None):
+    def index(request: Request, token: Optional[str] = None):
         cookie_token = request.cookies.get("lanmon_token")
         if not (_verify_token(token) or _verify_token(cookie_token)):
             return HTMLResponse(
@@ -1032,6 +1033,9 @@ def create_app(
             'data-theme="dark" data-accent="blue" data-density="normal"',
             f'data-theme="{look["theme"]}" data-accent="{look["accent"]}" data-density="{look["density"]}"',
         )
+        font = desktop_font()
+        style = f""" style="--font-system: '{font}'\"""" if font else ""
+        rendered = rendered.replace('data-font="system"', f'data-font="{look["font"]}"{style}', 1)
         resp = HTMLResponse(content=rendered)
         resp.set_cookie(
             key="lanmon_token",

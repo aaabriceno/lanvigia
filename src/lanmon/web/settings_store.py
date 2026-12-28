@@ -30,6 +30,7 @@ SCAN_PROFILES: dict[str, dict[str, Any]] = {
 DEFAULT_SETTINGS: dict[str, Any] = {
     "theme": "dark",
     "accent": "blue",
+    "font": "system",
     "density": "normal",
     "scan_profile": "normal",
     "interval": 10,
@@ -48,7 +49,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 SECTIONS: dict[str, tuple[str, ...]] = {
-    "appearance": ("theme", "accent", "density"),
+    "appearance": ("theme", "accent", "font", "density"),
     "scan": ("scan_profile", "interval", "profile_ports", "scan_ports", "l3_subnets", "ask_capture"),
     "devices": ("columns", "default_sort", "analyze_ports"),
     "alerts": ("muted_alerts", "notify_new_device"),
@@ -126,6 +127,7 @@ def _subnets(value: Any) -> list[str]:
 _VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "theme": _choice("dark", "light", "system"),
     "accent": _choice("blue", "violet", "teal", "orange", "pink"),
+    "font": _choice("system", "plex"),
     "density": _choice("compact", "normal", "large"),
     "scan_profile": _choice(*SCAN_PROFILES, "custom"),
     "interval": _interval,

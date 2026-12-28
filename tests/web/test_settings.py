@@ -50,6 +50,7 @@ def test_damaged_file_uses_defaults(tmp_path, content):
     [
         {"theme": "rojo"},
         {"accent": None},
+        {"font": "Comic Sans"},
         {"interval": 1},
         {"interval": True},
         {"interval": float("inf")},
@@ -119,9 +120,9 @@ def test_settings_need_token_and_work_while_locked(tmp_path):
 
 
 def test_theme_is_in_the_first_page_load(env):
-    env.post("/api/settings", theme="light", accent="pink", density="large")
+    env.post("/api/settings", theme="light", accent="pink", density="large", font="plex")
     html = env.client.get("/?token=tok-123456").text
-    assert 'data-theme="light" data-accent="pink" data-density="large"' in html
+    assert 'data-theme="light" data-accent="pink" data-density="large" data-font="plex"' in html
 
 
 def test_reset_only_affects_its_section(env):
