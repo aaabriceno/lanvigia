@@ -737,6 +737,16 @@
     else box.appendChild(el("div", "empty-state", "Buscando redes..."));
   }
 
+  // Recorta por ancho real: las mayúsculas ocupan más que las minúsculas.
+  const nameMeter = document.createElement("canvas").getContext("2d");
+  function fitNodeName(name, width) {
+    nameMeter.font = `600 13px ${getComputedStyle(document.body).fontFamily}`;
+    if (nameMeter.measureText(name).width <= width) return name;
+    let cut = name.length - 1;
+    while (cut > 1 && nameMeter.measureText(`${name.slice(0, cut)}…`).width > width) cut--;
+    return `${name.slice(0, cut)}…`;
+  }
+
   function renderTopology() {
     const svg = $("topology-svg");
     clearEl(svg);
@@ -955,18 +965,17 @@
       nameTxt.setAttribute("x", String(p.x + 33));
       nameTxt.setAttribute("y", String(p.y + 19));
       nameTxt.setAttribute("fill", "var(--text)");
-      nameTxt.setAttribute("font-size", "11.5");
+      nameTxt.setAttribute("font-size", "13");
       nameTxt.setAttribute("font-weight", "600");
-      nameTxt.textContent = primaryName.length > 19 ? `${primaryName.slice(0, 18)}…` : primaryName;
+      nameTxt.textContent = fitNodeName(primaryName, p.w - 39);
       nodeG.appendChild(nameTxt);
 
-      // IPv4 monospace line
+      // Línea con la IP
       const ipTxt = document.createElementNS(ns, "text");
       ipTxt.setAttribute("x", String(p.x + 33));
       ipTxt.setAttribute("y", String(p.y + 35));
       ipTxt.setAttribute("fill", "var(--text-dim)");
-      ipTxt.setAttribute("font-size", "10.5");
-      ipTxt.setAttribute("font-family", "ui-monospace, monospace");
+      ipTxt.setAttribute("font-size", "12.5");
       ipTxt.textContent = node.ip;
       nodeG.appendChild(ipTxt);
 
@@ -1065,7 +1074,6 @@
       lbl.setAttribute("text-anchor", "end");
       lbl.setAttribute("fill", "var(--text-muted)");
       lbl.setAttribute("font-size", "13");
-      lbl.setAttribute("font-family", "ui-monospace, monospace");
       lbl.textContent = formatBytes(Math.round(maxVal * ratio));
       svg.appendChild(lbl);
     });
@@ -1102,7 +1110,6 @@
     legRx.setAttribute("y", "13");
     legRx.setAttribute("fill", "var(--series-down)");
     legRx.setAttribute("font-size", "13");
-    legRx.setAttribute("font-family", "ui-monospace, monospace");
     legRx.textContent = "— Descarga";
     svg.appendChild(legRx);
 
@@ -1111,7 +1118,6 @@
     legTx.setAttribute("y", "13");
     legTx.setAttribute("fill", "var(--series-up)");
     legTx.setAttribute("font-size", "13");
-    legTx.setAttribute("font-family", "ui-monospace, monospace");
     legTx.textContent = "— Subida";
     svg.appendChild(legTx);
 

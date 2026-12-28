@@ -137,3 +137,5 @@ Los `.exe` todavía no llevan certificado de Windows, así que SmartScreen puede
 ## Licencia
 
 [MIT](LICENSE): puedes usar, modificar y compartir el código si conservas el aviso de autoría.
+
+La letra de la interfaz es [IBM Plex Sans](https://github.com/IBM/plex), con licencia [SIL OFL 1.1](src/lanmon/web/static/fonts/LICENSE.txt).
