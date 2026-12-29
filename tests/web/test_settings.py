@@ -265,3 +265,50 @@ def test_port_policy_reaches_the_engine(env):
     assert bad.status_code == 400 and "Puertos permitidos" in bad.json()["detail"]
     assert env.post("/api/settings/reset", section="ports").json()["port_watch"] == []
     assert analyzer.watches_ports is False
+
+
+def test_port_alert_does_not_wait_for_the_scan(env, monkeypatch):
+    import threading
+    import time
+
+    engine = env.manager._engine
+    release = threading.Event()
+    started = threading.Event()
+
+    def slow_scan():
+        started.set()
+        release.wait(10)
+        return []
+
+    monkeypatch.setattr(engine.scanner, "scan", slow_scan)
+    env.manager._scan_trigger.set()
+    try:
+        assert started.wait(5)
+        env.post("/api/settings", port_watch=["out"])
+        engine.analyzer.observe_connection(
+            "192.168.1.50", 50000, "203.0.113.5", 8080, 6, timestamp=time.time() - 10
+        )
+        deadline = time.time() + 5
+        while not engine.db.get_anomalies() and time.time() < deadline:
+            time.sleep(0.05)
+        assert [a["alert_type"] for a in engine.db.get_anomalies()] == ["port_policy"]
+    finally:
+        release.set()
+
+
+def test_alert_thread_survives_errors(env):
+    import threading
+
+    calls = []
+    stop = threading.Event()
+
+    class Broken:
+        def flush_alerts(self):
+            calls.append(1)
+            if len(calls) == 2:
+                stop.set()
+            raise RuntimeError("fallo")
+
+    stop.wait = lambda timeout: stop.is_set()
+    env.manager._run_alerts(Broken(), stop)
+    assert len(calls) == 2

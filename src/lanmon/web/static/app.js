@@ -74,7 +74,7 @@
   }
 
   function formatDateTime(ts) {
-    return ts ? new Date(Number(ts) * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "—";
+    return ts ? new Date(Number(ts) * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "medium" }) : "—";
   }
 
   function timeCell(tag, ts) {
@@ -439,7 +439,8 @@
           msg.type === "device.ip_conflict" ||
           msg.type === "device.identified" ||
           msg.type === "subnets.changed" ||
-          msg.type === "anomaly.detected"
+          msg.type === "anomaly.detected" ||
+          msg.type === "alerts.updated"
         ) {
           refreshDashboard();
         }
@@ -1746,6 +1747,7 @@
           top.appendChild(el("span", "mono muted", a.source_ip || "—"));
           card.appendChild(top);
           card.appendChild(el("div", "", a.description));
+          card.appendChild(el("div", "mono muted", formatDateTime(a.timestamp)));
           alertSec.appendChild(card);
         });
       }

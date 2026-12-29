@@ -20,6 +20,8 @@ _CLEANUP_EVERY = 60.0
 _FLOW_IDLE = 3600.0
 _MAX_FLOWS = 20_000
 _MAX_ALERTS = 500
+# Un contacto periódico es una ráfaga tras un silencio; sin silencio es una conexión continua.
+_BEACON_QUIET = 3.0
 _PORT_POLICY_GAP = 3600.0
 # Con más puertos que estos, un equipo recibe un solo aviso que los reúne.
 _MAX_PORT_ALERTS = 8
@@ -45,6 +47,13 @@ class _AlertGroup:
     started_at: float
     last_seen: float
     occurrences: int = 0
+
+
+@dataclass
+class _Rhythm:
+    """Cuándo empezó cada ráfaga de una conexión."""
+    last_packet: float
+    starts: deque[float]
 
 
 @dataclass
@@ -113,10 +122,8 @@ class TrafficAnalyzer:
         self._arp_table: dict[str, str] = {}
         # ip -> (count, ewma_bytes)
         self._baselines: dict[str, tuple[int, float]] = {}
-        # (src_ip, dst_ip, dst_port) -> deque[timestamp]
-        self._flow_timestamps: dict[tuple[str, str, Optional[int]], deque[float]] = defaultdict(
-            lambda: deque(maxlen=20)
-        )
+        # (src_ip, dst_ip, dst_port) -> ritmo
+        self._flow_timestamps: dict[tuple[str, str, Optional[int]], _Rhythm] = {}
         # (alert_type, source_key) -> last_alert_timestamp
         self._last_alert_ts: dict[tuple[str, str], float] = {}
         # (alert_type, source_key) -> aviso que se está repitiendo
@@ -160,6 +167,13 @@ class TrafficAnalyzer:
             if client in self._own_ips and self._own_probes is not None and self._own_probes.is_own(server, port):
                 return
             self._ports.check(client, server, port, proto, now)
+
+    def check_ports(self, timestamp: Optional[float] = None) -> list[AnomalyAlert]:
+        """Avisa de los puertos no permitidos. Es barato: se puede llamar entre escaneos."""
+        if not self.watches_ports:
+            return []
+        with self._lock:
+            return self._record_violations(time.time() if timestamp is None else timestamp)
 
     def _record_violations(self, now: float) -> list[AnomalyAlert]:
         alerts: list[AnomalyAlert] = []
@@ -283,9 +297,9 @@ class TrafficAnalyzer:
         if not too_many and now - self._last_cleanup < _CLEANUP_EVERY:
             return
         self._last_cleanup = now
-        flows = [(k, v) for k, v in self._flow_timestamps.items() if v and now - v[-1] <= _FLOW_IDLE]
+        flows = [(k, v) for k, v in self._flow_timestamps.items() if now - v.last_packet <= _FLOW_IDLE]
         if too_many:
-            flows = sorted(flows, key=lambda kv: kv[1][-1])[-_MAX_FLOWS // 2:]
+            flows = sorted(flows, key=lambda kv: kv[1].last_packet)[-_MAX_FLOWS // 2:]
         self._flow_timestamps.clear()
         self._flow_timestamps.update(flows)
         self._last_alert_ts = {
@@ -364,6 +378,7 @@ class TrafficAnalyzer:
         is_broadcast: bool = False,
         timestamp: Optional[float] = None,
         is_connection_attempt: bool = True,
+        is_reply: bool = False,
     ) -> list[AnomalyAlert]:
         """Evalúa patrones en tiempo real por cada paquete IP observado."""
         now = time.time() if timestamp is None else timestamp
@@ -414,11 +429,14 @@ class TrafficAnalyzer:
                     generated.append(self._record_scan(episode))
 
             # 3. Detección de Beaconing (comunicación periódica tipo IoT/C2)
-            if not is_broadcast and dst_ip:
+            if not is_broadcast and dst_ip and not is_reply:
                 flow_key = (src_ip, dst_ip, dst_port)
-                ts_list = self._flow_timestamps[flow_key]
-                # Ignorar micro-ráfagas de un mismo segundo pertenecientes a la misma descarga
-                is_new_event = not ts_list or (now - ts_list[-1]) >= 0.8
+                rhythm = self._flow_timestamps.get(flow_key)
+                is_new_event = rhythm is None or now - rhythm.last_packet >= _BEACON_QUIET
+                if rhythm is None:
+                    rhythm = self._flow_timestamps[flow_key] = _Rhythm(now, deque(maxlen=20))
+                rhythm.last_packet = now
+                ts_list = rhythm.starts
                 if is_new_event:
                     ts_list.append(now)
 
@@ -446,8 +464,9 @@ class TrafficAnalyzer:
                                         source_ip=src_ip,
                                         source_mac=self._arp_table.get(src_ip),
                                         description=(
-                                            f"Patrón periódico (beaconing) de {src_ip} hacia "
-                                            f"{dst_ip}:{dst_port or '*'} cada ~{mean_iv:.1f}s"
+                                            f"{src_ip} contacta con {dst_ip}"
+                                            f"{f':{dst_port}' if dst_port else ''} cada {mean_iv:.0f} s. "
+                                            "Suele ser normal, pero algunos programas maliciosos también lo hacen"
                                         ),
                                         timestamp=now,
                                         metrics={
@@ -511,9 +530,8 @@ class TrafficAnalyzer:
                 new_ewma = float(total_bytes) if count == 0 else (0.3 * total_bytes + 0.7 * ewma)
                 self._baselines[ip] = (count + 1, new_ewma)
 
-            if self.watches_ports:
-                alerts.extend(self._record_violations(now))
 
+        alerts.extend(self.check_ports(now))
         return alerts
 
     def classify_device_behavior(self, ip: str, stat: Any) -> str:

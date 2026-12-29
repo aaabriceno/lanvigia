@@ -105,3 +105,39 @@ def test_summarize_patterns_generates_intelligible_labels():
     assert summary.behavior_by_ip["192.168.1.20"] == "Remote Admin (SSH)"
     assert summary.protocol_breakdown["HTTPS"] == 210_000
     assert len(summary.active_conversations) == 2
+
+
+def _beacons(analyzer):
+    return [a for a in analyzer.get_recent_alerts() if a.alert_type == "beaconing"]
+
+
+def test_continuous_connection_is_not_periodic():
+    analyzer = TrafficAnalyzer()
+    for i in range(600):  # un video: paquetes sin pausas largas
+        analyzer.observe_packet("192.168.1.90", "203.0.113.5", 443, "HTTPS", timestamp=1000 + i * 0.5)
+    for i in range(60):  # reintentos cada segundo
+        analyzer.observe_packet("192.168.1.90", "169.254.169.254", 80, "HTTP", timestamp=2000 + i)
+    assert _beacons(analyzer) == []
+
+
+def test_periodic_contact_alerts_once_and_not_for_the_replies(monkeypatch):
+    from scapy.layers.inet import IP, TCP
+    from scapy.layers.l2 import Ether
+
+    from lanmon.traffic.sniffer import Sniffer
+
+    analyzer = TrafficAnalyzer()
+    sniffer = Sniffer(analyzer=analyzer)
+    ether = Ether(src="aa:bb:cc:00:00:01", dst="aa:bb:cc:00:00:02")
+    sent = bytes(ether / IP(src="192.168.1.90", dst="203.0.113.5") / TCP(sport=35312, dport=443, flags="PA"))
+    reply = bytes(ether / IP(src="203.0.113.5", dst="192.168.1.90") / TCP(sport=443, dport=35312, flags="A"))
+    now = [1000.0]
+    monkeypatch.setattr("lanmon.traffic.sniffer.time.time", lambda: now[0])
+    for i in range(10):
+        now[0] = 1000.0 + i * 30
+        sniffer._process_frame(sent)
+        now[0] += 0.05
+        sniffer._process_frame(reply)
+    (alert,) = _beacons(analyzer)
+    assert alert.source_ip == "192.168.1.90"
+    assert "cada 30 s" in alert.description

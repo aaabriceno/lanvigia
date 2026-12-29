@@ -3,6 +3,7 @@ import asyncio
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import secrets
 import threading
@@ -129,6 +130,9 @@ class SaveFileRequest(BaseModel):
 
 
 # Ajustes que además forman parte de la configuración del motor.
+logger = logging.getLogger(__name__)
+
+_ALERTS_EVERY = 2.0  # segundos
 _ENGINE_SETTINGS = ("interval", "profile_ports", "scan_ports", "l3_subnets")
 _PURGE_EVERY_SECONDS = 3600.0
 
@@ -229,6 +233,7 @@ class LanMonitorSessionManager:
         self._stop_event = threading.Event()
         self._scan_trigger = threading.Event()
         self._worker_thread: Optional[threading.Thread] = None
+        self._alerts_thread: Optional[threading.Thread] = None
 
         self._ws_queues: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = set()
         self._ws_lock = threading.Lock()
@@ -391,6 +396,10 @@ class LanMonitorSessionManager:
             daemon=True,
         )
         self._worker_thread.start()
+        self._alerts_thread = threading.Thread(
+            target=self._run_alerts, args=(engine, self._stop_event), name="lanmon-alerts", daemon=True
+        )
+        self._alerts_thread.start()
 
     def stop(self) -> None:
         """Detiene el motor. No debe llamarse con self._lock tomado: el hilo lo necesita para salir."""
@@ -401,9 +410,13 @@ class LanMonitorSessionManager:
             self._scan_trigger.set()
             thread_to_join = self._worker_thread
             self._worker_thread = None
+            alerts_thread = self._alerts_thread
+            self._alerts_thread = None
 
         if thread_to_join is not None and thread_to_join.is_alive():
             thread_to_join.join(timeout=3.0)
+        if alerts_thread is not None and alerts_thread.is_alive():
+            alerts_thread.join(timeout=3.0)
 
         with self._lock:
             if self._unsubscribe_bus is not None:
@@ -589,6 +602,14 @@ class LanMonitorSessionManager:
             finally:
                 with self._lock:
                     self._scanning_now = False
+
+    def _run_alerts(self, engine: LanMonitorEngine, stop_event: threading.Event) -> None:
+        """Un escaneo tarda; los avisos no deben esperarlo."""
+        while not stop_event.wait(_ALERTS_EVERY):
+            try:
+                engine.flush_alerts()
+            except Exception as exc:
+                logger.warning("No se pudieron guardar los avisos: %s", exc)
 
     def _on_bus_message(self, msg: BusMessage) -> None:
         payload: Any = msg.payload

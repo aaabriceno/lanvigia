@@ -417,6 +417,7 @@ class Sniffer:
                 is_broadcast=is_broadcast,
                 timestamp=now,
                 is_connection_attempt=_is_connection_attempt(proto, src_port, dst_port, tcp_flags),
+                is_reply=not _sent_by_client(proto, src_port, dst_port, tcp_flags),
             )
 
     def _add_to_flow(

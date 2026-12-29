@@ -1,3 +1,4 @@
+import threading
 import time
 from dataclasses import dataclass
 from typing import Optional
@@ -39,6 +40,7 @@ class LanMonitorEngine:
         self.tracker = tracker
         self.sniffer = sniffer
         self.analyzer = analyzer
+        self._alerts_lock = threading.Lock()
         self.db = db
         self.audit_logger = audit_logger
         self.event_bus = event_bus or EventBus()
@@ -91,7 +93,6 @@ class LanMonitorEngine:
 
         # 4. Análisis de líneas base, picos anómalos y resumen de patrones
         self.analyzer.evaluate_interval(traffic_stats, timestamp=ts)
-        pending_alerts = self.analyzer.drain_pending_alerts()
         summary = self.analyzer.summarize_patterns(traffic_stats, timestamp=ts, flows=flows)
 
         # 5. Persistencia cifrada de muestras, DNS y todas las alertas nuevas
@@ -110,17 +111,7 @@ class LanMonitorEngine:
                 )
             if dns_queries:
                 self.db.log_dns_queries(dns_queries)
-            for alert in pending_alerts:
-                self.db.log_anomaly(
-                    alert_type=alert.alert_type,
-                    severity=alert.severity,
-                    source_ip=alert.source_ip,
-                    source_mac=alert.source_mac,
-                    description=alert.description,
-                    timestamp=alert.timestamp,
-                    metrics=alert.metrics,
-                    alert_key=alert.alert_key or None,
-                )
+            self._save_alerts()
         except Exception as exc:
             if self.audit_logger is not None:
                 self.audit_logger.log("db_write_error", error=str(exc))
@@ -136,6 +127,29 @@ class LanMonitorEngine:
         self._last_snapshot = snapshot
         self.event_bus.publish("cycle.completed", snapshot, timestamp=ts)
         return snapshot
+
+    def _save_alerts(self) -> int:
+        # Un solo hilo a la vez: una versión antigua del aviso no debe pisar a la nueva.
+        with self._alerts_lock:
+            alerts = self.analyzer.drain_pending_alerts()
+            for alert in alerts:
+                self.db.log_anomaly(
+                    alert_type=alert.alert_type,
+                    severity=alert.severity,
+                    source_ip=alert.source_ip,
+                    source_mac=alert.source_mac,
+                    description=alert.description,
+                    timestamp=alert.timestamp,
+                    metrics=alert.metrics,
+                    alert_key=alert.alert_key or None,
+                )
+            return len(alerts)
+
+    def flush_alerts(self) -> None:
+        """Guarda y anuncia los avisos sin esperar a que termine el escaneo en curso."""
+        self.analyzer.check_ports()
+        if self._save_alerts():
+            self.event_bus.publish("alerts.updated", None)
 
     @property
     def last_snapshot(self) -> Optional[EngineCycleSnapshot]:
