@@ -70,3 +70,17 @@ test("estado de un DNS visto", () => {
   assert.equal(L.dnsStatus(false, true)[0], "No autorizado");
   assert.equal(L.dnsStatus(false, false)[0], "Sin decidir");
 });
+
+test("alertas por tipo", () => {
+  const alerts = [
+    { alert_type: "beaconing", source_ip: "192.0.2.5", timestamp: 1000 },
+    { alert_type: "rogue_dns", source_ip: "192.0.2.5", timestamp: 100000 },
+    { alert_type: "beaconing", source_ip: "192.0.2.6", timestamp: 100000 },
+    { alert_type: "futura", source_ip: "192.0.2.6", timestamp: 100000 },
+  ];
+  assert.deepEqual(L.countByType(alerts), [["rogue_dns", 1], ["beaconing", 2], ["futura", 1]]);
+  assert.deepEqual(L.deviceAlertTypes(alerts, "192.0.2.5", 100100), ["rogue_dns"]);
+  assert.ok(L.kindIcon("futura"));
+  assert.equal(L.severityClass("critical"), "tag tag-solid");
+  assert.equal(L.severityClass("low"), "tag");
+});

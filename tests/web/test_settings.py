@@ -89,6 +89,18 @@ def test_alert_types_match_the_analyzer():
     assert set(ALERT_TYPES) == set(re.findall(r'alert_type="(\w+)"', source))
 
 
+def test_every_alert_type_has_color_icon_and_checkbox():
+    static = ROOT / "src/lanmon/web/static"
+    css, js, html = ((static / name).read_text(encoding="utf-8") for name in ("styles.css", "labels.js", "index.html"))
+    colors = [re.findall(rf"--kind-{kind.replace('_', '-')}: (#\w+);", css) for kind in ALERT_TYPES]
+    assert all(len(pair) == 2 for pair in colors)  # tema oscuro y claro
+    assert len({c for pair in colors for c in pair}) == 2 * len(ALERT_TYPES)
+    for kind in ALERT_TYPES:
+        assert f'[data-kind="{kind}"]' in css
+        assert js.count(f'["{kind}", ') == 2  # nombre e icono
+        assert f'value="{kind}"' in html
+
+
 def test_version_matches_the_package():
     assert f'version = "{lanmon.__version__}"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 

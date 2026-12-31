@@ -109,6 +109,39 @@
     return watching ? ["No autorizado", "tag tag-danger"] : ["Sin decidir", "tag"];
   };
 
+  // Iconos de 16×16, en trazos: el color solo no basta para distinguir los tipos.
+  const KIND_ICONS = new Map([
+    ["arp_spoofing", "M2 2h8v8H2z M12.5 6H14v8H6v-1.5"],
+    ["rogue_dns", "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13z M1.5 8h13 M8 1.5c3 3.5 3 9.5 0 13 M8 1.5c-3 3.5-3 9.5 0 13"],
+    ["port_scan", "M7 2a5 5 0 1 0 0 10a5 5 0 0 0 0-10z M10.7 10.700l3.8 3.8"],
+    ["port_policy", "M3 7h10v7H3z M5 7V5a3 3 0 0 1 6 0v2"],
+    ["traffic_spike", "M1 11h3.500l3-8.5 3 11 1.8-4.500H15"],
+    ["beaconing", "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13z M8 4.500V8l2.5 1.5"],
+    ["broadcast_storm", "M7 8h2 M5 11a4 4 0 0 1 0-6 M11 5a4 4 0 0 1 0 6 M2.8 13.200a7 7 0 0 1 0-10.4 M13.2 2.800a7 7 0 0 1 0 10.4"],
+    ["joined", "M1.5 8H9 M6 5l3 3-3 3 M9.5 2H14v12H9.5"],
+    ["left", "M6.5 2H2v12h4.5 M6 8h8.5 M11.5 5l3 3-3 3"],
+    ["ip_changed", "M2 5h11 M10 2l3 3-3 3 M14 11H3 M6 8l-3 3 3 3"],
+    ["ip_conflict", "M8 2l6.5 12h-13z M8 6.500v3.5 M8 11.800v.4"],
+  ]);
+  const kindIcon = (kind) => KIND_ICONS.get(kind) || "M8 3v6 M8 12v.4";
+
+  const severityClass = (severity) =>
+    ({ critical: "tag tag-solid", high: "tag tag-danger", medium: "tag tag-warn" })[severity] || "tag";
+
+  // Cuántas alertas hay de cada tipo, en el orden fijo de ALERTS.
+  function countByType(alerts) {
+    const known = [...ALERTS.keys()];
+    const types = [...new Set([...known, ...alerts.map((a) => a.alert_type)])];
+    return types
+      .map((type) => [type, alerts.filter((a) => a.alert_type === type).length])
+      .filter(([, count]) => count > 0);
+  }
+
+  // Tipos de alerta de un equipo en las últimas 24 horas.
+  function deviceAlertTypes(alerts, ip, now) {
+    return countByType(alerts.filter((a) => a.source_ip === ip && now - a.timestamp < 86400)).map(([type]) => type);
+  }
+
   // Ctrl+W: segundo plano. Ctrl+Q: salir.
   const windowShortcut = (ev) =>
     (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && !ev.repeat
@@ -216,6 +249,10 @@
     alertSpan,
     addressList,
     dnsStatus,
+    kindIcon,
+    severityClass,
+    countByType,
+    deviceAlertTypes,
     windowShortcut,
     channelStatus,
     vendor,

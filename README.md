@@ -76,7 +76,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
   - **Apariencia:** tema oscuro (inicial), claro o el del sistema, color principal, letra del sistema o IBM Plex Sans, y tamaño de la interfaz y de los botones.
   - **Escaneo:** perfiles Suave, Normal, Completo o Personalizado, y otras redes.
   - **Dispositivos:** columnas visibles, orden inicial y puertos que revisa «Analizar».
-  - **Alertas:** cuáles se muestran y aviso cuando aparece un equipo nuevo.
+  - **Alertas:** cada tipo tiene su icono y color, y la franja lateral indica la gravedad. En «Seguridad» puedes filtrarlas por tipo. Aquí eliges cuáles se muestran y el aviso cuando aparece un equipo nuevo.
   - **Puertos permitidos:** tabla de puertos por sentido (hacia Internet, desde Internet o dentro de la red). Avisa cuando un equipo usa uno que no está en la tabla. Viene apagada y no bloquea nada.
   - **DNS autorizados:** indica en qué servidores DNS confías. Avisa si responde otro equipo, si un dispositivo usa otro DNS de Internet o si el tuyo responde desde otra tarjeta de red. Apagado hasta que agregues uno.
   - **Correo y chat:** envía los avisos por correo o a un webhook (Discord, Slack u otro). Viene apagado. Las claves se guardan en el llavero del sistema, y las IP solo se incluyen si lo activas.

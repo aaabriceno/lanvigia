@@ -54,6 +54,48 @@
     return node;
   }
 
+  function lineIcon(path) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    const attrs = { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor" };
+    Object.entries(attrs).forEach(([k, v]) => svg.setAttribute(k, v));
+    svg.setAttribute("aria-hidden", "true");
+    const line = document.createElementNS(ns, "path");
+    line.setAttribute("d", path);
+    line.setAttribute("stroke-width", "1.5");
+    svg.appendChild(line);
+    return svg;
+  }
+
+  // Icono con el color de su tipo de alerta o de evento (colores en styles.css).
+  function kindIcon(kind) {
+    const box = el("span", "kind-icon");
+    box.dataset.kind = kind;
+    box.appendChild(lineIcon(labels.kindIcon(kind)));
+    return box;
+  }
+
+  function kindBadge(kind, text) {
+    const badge = el("span", "kind");
+    badge.append(kindIcon(kind), el("span", "", text));
+    return badge;
+  }
+
+  // Tarjeta de alerta: qué pasó, qué tan grave es y, en la esquina, dónde o cuándo.
+  function alertCard(a, corner) {
+    const card = el("div", "alert-row");
+    card.dataset.severity = a.severity;
+    const top = el("div", "alert-row-top");
+    const title = el("div", "alert-title");
+    title.append(
+      kindBadge(a.alert_type, labels.alertType(a.alert_type)),
+      el("span", labels.severityClass(a.severity), labels.severity(a.severity))
+    );
+    top.append(title, el("span", "mono muted", corner));
+    card.append(top, el("div", "", a.description));
+    return card;
+  }
+
   function formatBytes(bytes) {
     const val = Number(bytes || 0);
     if (val < 1024) return `${val} B`;
@@ -162,6 +204,7 @@
   }
 
   function bindUIEvents() {
+    document.querySelectorAll("#set-alerts input").forEach((box) => box.after(kindIcon(box.value)));
     document.querySelectorAll(".nav-item[data-tab]").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
@@ -1236,12 +1279,33 @@
     return td;
   }
 
+  function typeCell(d) {
+    const td = el("td");
+    const cell = el("span", "device-type");
+    const role = /router|gateway/i.test(d.device_type || "") ? "router" : "";
+    cell.append(
+      lineIcon(getDeviceGlyphPath(d.device_type, role)),
+      el("span", "", labels.deviceType(d.device_type || "Unknown"))
+    );
+    td.appendChild(cell);
+    return td;
+  }
+
   function nameCell(d) {
     const name = labels.deviceName(d);
     const td = el("td", name === "Sin nombre" ? "muted" : "", name);
     if (d.is_known) {
       td.appendChild(document.createTextNode(" "));
       td.appendChild(el("span", "tag tag-ok", "Conocido"));
+    }
+    const types = labels.deviceAlertTypes(state.dashboard?.alerts || [], d.ip, Date.now() / 1000);
+    if (types.length) {
+      const icons = el("span", "device-alerts");
+      icons.title = `Alertas de las últimas 24 horas:\n${types.map(labels.alertType).join("\n")}`;
+      icons.setAttribute("role", "img");
+      icons.setAttribute("aria-label", icons.title);
+      types.forEach((type) => icons.appendChild(kindIcon(type)));
+      td.appendChild(icons);
     }
     return td;
   }
@@ -1264,7 +1328,7 @@
     { id: "status", label: "Estado", cell: statusCell },
     { id: "name", label: "Nombre", cell: nameCell },
     { id: "ip", label: "IP", cell: (d) => el("td", "mono", d.ip) },
-    { id: "type", label: "Tipo", cell: (d) => el("td", "", labels.deviceType(d.device_type || "Unknown")) },
+    { id: "type", label: "Tipo", cell: typeCell },
     {
       id: "vendor",
       label: "Fabricante",
@@ -1435,8 +1499,7 @@
       const tr = document.createElement("tr");
       tr.appendChild(el("td", "mono muted", formatDateTime(ev.timestamp)));
       const tdType = document.createElement("td");
-      const cls = ev.event_type === "ip_conflict" ? "tag tag-danger" : ev.event_type === "left" ? "tag tag-warn" : "tag";
-      tdType.appendChild(el("span", cls, labels.eventType(ev.event_type)));
+      tdType.appendChild(kindBadge(ev.event_type, labels.eventType(ev.event_type)));
       tr.appendChild(tdType);
       tr.appendChild(el("td", "mono", ev.ip));
       tr.appendChild(el("td", "mono", ev.mac));
@@ -1486,6 +1549,35 @@
     return btn;
   }
 
+  // Un botón por tipo, con su cuenta: sirve de leyenda y de filtro.
+  function renderAlertFilter(alerts) {
+    const box = $("alert-filter");
+    const counts = labels.countByType(alerts);
+    if (!counts.some(([type]) => type === state.alertType)) state.alertType = null;
+    const focused = box.contains(document.activeElement) ? document.activeElement.dataset.type : null;
+    clearEl(box);
+    box.classList.toggle("hidden", counts.length < 2);
+    [[null, alerts.length], ...counts].forEach(([type, count]) => {
+      const btn = el("button");
+      btn.type = "button";
+      btn.dataset.type = type || "";
+      btn.setAttribute("aria-pressed", String(state.alertType === type));
+      if (type) btn.appendChild(kindIcon(type));
+      // Solo el elegido lleva el nombre: así caben todos en una o dos filas.
+      const name = type ? labels.alertType(type) : "Todas";
+      const full = `${name} (${count})`;
+      btn.appendChild(el("span", "", !type || state.alertType === type ? full : String(count)));
+      btn.title = full;
+      btn.setAttribute("aria-label", full);
+      btn.addEventListener("click", () => {
+        state.alertType = state.alertType === type ? null : type;
+        renderAlertsAndSecurity();
+      });
+      box.appendChild(btn);
+      if (focused === btn.dataset.type) btn.focus();
+    });
+  }
+
   function renderAlertsAndSecurity() {
     const alertsBox = $("alerts-list");
     clearEl(alertsBox);
@@ -1493,23 +1585,14 @@
     const alertTotal = state.dashboard?.alert_total ?? alerts.length;
     $("alerts-shown").textContent =
       alertTotal > alerts.length ? `${alerts.length} de ${alertTotal}` : "";
+    renderAlertFilter(alerts);
     if (!alerts.length) {
       alertsBox.appendChild(el("div", "empty-state", "Sin anomalías detectadas."));
     } else {
-      alerts.forEach((a) => {
-        const card = el("div", "alert-row");
-        const top = el("div", "alert-row-top");
-        const left = el("div");
-        const cls = a.severity === "critical" || a.severity === "high" ? "tag tag-danger" : "tag tag-warn";
-        left.appendChild(el("span", cls, `${labels.severity(a.severity)} · ${labels.alertType(a.alert_type)}`));
-        if (a.source_ip) {
-          left.appendChild(document.createTextNode(" "));
-          left.appendChild(el("span", "mono", a.source_ip));
-        }
-        top.appendChild(left);
-        top.appendChild(el("span", "mono muted", formatDateTime(a.timestamp)));
-        card.appendChild(top);
-        card.appendChild(el("div", "", a.description));
+      const shown = alerts.filter((a) => !state.alertType || a.alert_type === state.alertType);
+      shown.forEach((a) => {
+        const when = formatDateTime(a.timestamp);
+        const card = alertCard(a, a.source_ip ? `${a.source_ip} · ${when}` : when);
         const dev = (state.dashboard?.devices || []).find((d) => d.ip === a.source_ip);
         const span = labels.alertSpan(a);
         const isPortAlert = a.alert_type === "port_policy" && settings.current();
@@ -1775,12 +1858,7 @@
         alertSec.appendChild(el("div", "muted", "Sin alertas."));
       } else {
         recentAlerts.forEach((a) => {
-          const card = el("div", "alert-row");
-          const top = el("div", "alert-row-top");
-          top.appendChild(el("span", "tag tag-danger", labels.alertType(a.alert_type)));
-          top.appendChild(el("span", "mono muted", a.source_ip || "—"));
-          card.appendChild(top);
-          card.appendChild(el("div", "", a.description));
+          const card = alertCard(a, a.source_ip || "—");
           card.appendChild(el("div", "mono muted", formatDateTime(a.timestamp)));
           alertSec.appendChild(card);
         });
