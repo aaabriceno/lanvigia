@@ -89,13 +89,14 @@ def test_invented_addresses_do_not_grow_memory():
     assert len(analyzer.get_recent_alerts()) == 1
 
 
-@pytest.mark.parametrize("bad", ["8.8.8", "abc", "127.0.0.53", "0.0.0.0", "224.0.0.251", "255.255.255.255", "::1", 5, None])
+@pytest.mark.parametrize("bad", ["8.8.8", "abc", "127.0.0.53", "0.0.0.0", "224.0.0.251", "255.255.255.255", "::1", "ff02::fb", "fe80::1", "2001:db8::1%eth0", 5, None])
 def test_invalid_servers(bad):
     with pytest.raises(ValueError):
         validate_servers([bad])
 
 
 def test_servers_are_normalized():
+    assert validate_servers(["2001:DB8:0::53", "2001:db8::53"]) == ["2001:db8::53"]
     assert validate_servers([" 192.0.2.1 ", "192.0.2.1", "192.0.2.2"]) == ["192.0.2.1", "192.0.2.2"]
     with pytest.raises(ValueError):
         validate_servers([f"192.0.2.{i}" for i in range(1, 18)])

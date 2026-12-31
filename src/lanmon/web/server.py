@@ -743,6 +743,7 @@ class LanMonitorSessionManager:
             live_by_ip: dict[str, Device] = {d.ip: d for d in snapshot.devices} if snapshot else {}
             traffic_map: dict[str, TrafficStats] = snapshot.traffic if snapshot else {}
             behavior_map = snapshot.summary.behavior_by_ip if snapshot else {}
+            ipv6_map = engine.sniffer.ipv6_addresses()
 
             enriched_devices: list[dict[str, Any]] = []
             seen_macs: set[str] = set()
@@ -756,6 +757,7 @@ class LanMonitorSessionManager:
                     enriched_devices.append(
                         {
                             "ip": dev.ip,
+                            "ipv6": ipv6_map.get(dev.mac, []),
                             "mac": dev.mac,
                             "hostname": dev.hostname or db_row.get("hostname"),
                             "vendor": dev.vendor or db_row.get("vendor"),
@@ -799,6 +801,7 @@ class LanMonitorSessionManager:
                 enriched_devices.append(
                     {
                         "ip": row["ip"],
+                        "ipv6": ipv6_map.get(row["mac"], []),
                         "mac": row["mac"],
                         "hostname": row.get("hostname"),
                         "vendor": row.get("vendor"),

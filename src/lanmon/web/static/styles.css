@@ -1858,3 +1858,10 @@ td > .device-type { vertical-align: middle; }
 }
 
 .program-check .copy-pill { white-space: normal; text-align: left; }
+
+/* Una dirección IPv6 es larga: se parte en dos líneas para no esconder las demás columnas. */
+#flows-tbody td:nth-child(-n + 2) {
+  min-width: 150px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

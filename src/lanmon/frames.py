@@ -9,9 +9,13 @@ from typing import NamedTuple, Optional, Union
 
 ETH_ARP = 0x0806
 _ETH_IPV4 = 0x0800
+_ETH_IPV6 = 0x86DD
 _ETH_VLAN = (0x8100, 0x88A8)
 
 PROTO_ICMP, PROTO_TCP, PROTO_UDP = 1, 6, 17
+_ICMPV6, _FRAGMENT, _AUTH = 58, 44, 51
+_EXTENSIONS = frozenset({0, 43, _FRAGMENT, _AUTH, 60})  # cabeceras IPv6 que van antes del contenido
+_LOOPBACK6 = bytes(15) + b"\x01"
 
 
 class ArpFrame(NamedTuple):
@@ -33,10 +37,18 @@ class IpFrame(NamedTuple):
     tcp_flags: int
     payload: bytes  # solo en UDP
     defect: Optional[str] = None  # algo que un equipo normal nunca envía
+    is_upkeep: bool = False  # IPv6 busca vecinos y routers con ICMP, como hace ARP en IPv4
+
+
+def format_endpoint(ip: str, port: Optional[int]) -> str:
+    """`192.0.2.1:443` o `[2001:db8::1]:443`; sin puerto, solo la dirección."""
+    if not port:
+        return ip
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
 
 
 def parse_frame(frame: bytes) -> Union[ArpFrame, IpFrame, None]:
-    """Devuelve None si no es ARP ni IPv4. Lanza ValueError si está incompleta."""
+    """Devuelve None si no es ARP ni IP. Lanza ValueError si está incompleta."""
     try:
         (ethertype,) = struct.unpack_from("!H", frame, 12)
         offset = 14
@@ -47,6 +59,8 @@ def parse_frame(frame: bytes) -> Union[ArpFrame, IpFrame, None]:
             return _parse_arp(frame, offset)
         if ethertype == _ETH_IPV4:
             return _parse_ipv4(frame, offset)
+        if ethertype == _ETH_IPV6:
+            return _parse_ipv6(frame, offset)
     except struct.error as exc:
         raise ValueError("trama incompleta") from exc
     return None
@@ -123,6 +137,43 @@ def _parse_ipv4(frame: bytes, offset: int) -> IpFrame:
     return IpFrame(
         inet_ntoa(src), inet_ntoa(dst), frame[:6].hex(":"), length or len(frame) - offset,
         ttl, proto, src_port, dst_port, flags, payload, defect,
+    )
+
+
+def _parse_ipv6(frame: bytes, offset: int) -> IpFrame:
+    first, size, proto, hops, src, dst = struct.unpack_from("!IHBB16s16s", frame, offset)
+    if first >> 28 != 6:
+        raise ValueError("cabecera IPv6 no válida")
+    body = offset + 40
+    is_later_fragment = False
+    for _ in range(8):  # una cadena de cabeceras sin fin no puede entretenernos
+        if proto not in _EXTENSIONS or is_later_fragment:
+            break
+        kind = proto
+        proto, length = struct.unpack_from("!BB", frame, body)
+        if kind == _FRAGMENT:
+            (position,) = struct.unpack_from("!H", frame, body + 2)
+            is_later_fragment = position >> 3 != 0
+            body += 8
+        else:
+            body += (length + 2) * 4 if kind == _AUTH else (length + 1) * 8
+    src_port = dst_port = None
+    flags, payload, is_upkeep = 0, b"", False
+    defect = "source" if src[0] == 0xFF else "land" if src == dst and src != _LOOPBACK6 else None
+    if not is_later_fragment:
+        if proto == PROTO_TCP:
+            src_port, dst_port = struct.unpack_from("!HH", frame, body)
+            data_offset, flags = struct.unpack_from("!BB", frame, body + 12)
+            defect = defect or _tcp_defect(flags, (data_offset >> 4) * 4)
+        elif proto == PROTO_UDP:
+            src_port, dst_port = struct.unpack_from("!HH", frame, body)
+            payload = frame[body + 8:]
+        elif proto == _ICMPV6:
+            is_upkeep = frame[body:body + 1] >= b"\x82"  # 130 o más: vecinos, routers y grupos
+    return IpFrame(
+        inet_ntop(AF_INET6, src), inet_ntop(AF_INET6, dst), frame[:6].hex(":"),
+        size + 40 if size else len(frame) - offset, hops, PROTO_ICMP if proto == _ICMPV6 else proto,
+        src_port, dst_port, flags, payload, defect, is_upkeep,
     )
 
 

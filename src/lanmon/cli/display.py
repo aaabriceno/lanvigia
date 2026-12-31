@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Optional
 
 from lanmon.discovery.scanner import Device
+from lanmon.frames import format_endpoint
 from lanmon.program_check import ProgramCheck
 from lanmon.programs import Program
 from lanmon.tracker.tracker import Event
@@ -190,8 +191,8 @@ def render(
         if summary.connections:
             lines.append("  Conexiones principales (origen -> destino):")
             for flow in summary.connections[:8]:
-                origin = flow.src_ip if flow.src_port is None else f"{flow.src_ip}:{flow.src_port}"
-                target = flow.dst_ip if flow.dst_port is None else f"{flow.dst_ip}:{flow.dst_port}"
+                origin = format_endpoint(flow.src_ip, flow.src_port)
+                target = format_endpoint(flow.dst_ip, flow.dst_port)
                 lines.append(
                     f"    {origin:<21} -> {target:<21} {flow.protocol} ({_format_bytes(flow.bytes_count)})"
                 )

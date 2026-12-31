@@ -7,7 +7,7 @@ from typing import Any, Literal, Optional
 
 from lanmon.core.event_bus import EventBus
 from lanmon.own_probes import OwnProbes
-from lanmon.frames import PROTO_TCP
+from lanmon.frames import PROTO_TCP, format_endpoint
 from lanmon.traffic.dns_monitor import DnsFinding, DnsMonitor
 from lanmon.traffic.malformed import MalformedMonitor
 from lanmon.traffic.port_policy import PortMonitor, PortPolicy, Violation
@@ -648,8 +648,7 @@ class TrafficAnalyzer:
                                         source_ip=src_ip,
                                         source_mac=self._arp_table.get(src_ip),
                                         description=(
-                                            f"{src_ip} contacta con {dst_ip}"
-                                            f"{f':{dst_port}' if dst_port else ''} cada {mean_iv:.0f} s. "
+                                            f"{src_ip} contacta con {format_endpoint(dst_ip, dst_port)} cada {mean_iv:.0f} s. "
                                             "Suele ser normal, pero algunos programas maliciosos también lo hacen"
                                         ),
                                         timestamp=now,

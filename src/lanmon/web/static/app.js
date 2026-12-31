@@ -1390,6 +1390,7 @@
       if (!q) return true;
       const haystack = [
         d.ip,
+        ...(d.ipv6 || []),
         d.mac,
         d.display_name,
         d.hostname,
@@ -1468,14 +1469,21 @@
 
     const flowsBody = $("flows-tbody");
     clearEl(flowsBody);
+    // Una dirección IPv6 no dice de qué equipo es: se muestra al pasar el ratón y sirve para buscar.
+    const owners = new Map();
+    (state.dashboard?.devices || []).forEach((d) =>
+      (d.ipv6 || []).forEach((ip) => owners.set(ip, `${labels.deviceName(d)} · ${d.ip}`))
+    );
     const convs = (state.dashboard?.summary?.connections || [])
       .map((c) => ({
+        originOwner: owners.get(c.src_ip) || "",
+        targetOwner: owners.get(c.dst_ip) || "",
         origin: labels.endpoint(c.src_ip, c.src_port),
         target: labels.endpoint(c.dst_ip, c.dst_port),
         service: labels.protocol(c.protocol),
         bytes: c.bytes_count,
       }))
-      .filter((c) => !q || `${c.origin} ${c.target} ${c.service}`.toLowerCase().includes(q));
+      .filter((c) => !q || `${c.origin} ${c.target} ${c.service} ${c.originOwner} ${c.targetOwner}`.toLowerCase().includes(q));
     if (!convs.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
@@ -1486,8 +1494,11 @@
     } else {
       convs.forEach((c) => {
         const tr = document.createElement("tr");
-        tr.appendChild(el("td", "mono", c.origin));
-        tr.appendChild(el("td", "mono", c.target));
+        [[c.origin, c.originOwner], [c.target, c.targetOwner]].forEach(([text, owner]) => {
+          const td = el("td", "mono", text);
+          if (owner) td.title = owner;
+          tr.appendChild(td);
+        });
         tr.appendChild(el("td", "", c.service));
         tr.appendChild(el("td", "mono muted", formatBytes(c.bytes)));
         flowsBody.appendChild(tr);
@@ -1851,9 +1862,11 @@
     return btn;
   }
 
-  function makeCopyRow(label, value) {
+  function makeCopyRow(label, value, helpKey) {
     const row = el("div", "kv-row");
-    row.appendChild(el("span", "muted", label));
+    const name = el("span", "muted", label);
+    if (helpKey) name.title = labels.HELP[helpKey];
+    row.appendChild(name);
     if (value && value !== "—") {
       row.appendChild(makeCopyPill(value));
     } else {
@@ -2061,6 +2074,7 @@
     const idSec = el("div");
     idSec.appendChild(el("div", "insp-section-title", "Datos del equipo"));
     idSec.appendChild(makeCopyRow("IP", info.ip));
+    (info.ipv6 || []).slice(0, 4).forEach((ip) => idSec.appendChild(makeCopyRow("IPv6", ip, "ipv6")));
     idSec.appendChild(makeCopyRow("MAC", info.mac));
     const announced = info.discovered_name
       ? `${info.discovered_name} (${labels.nameSource(info.name_source)})`

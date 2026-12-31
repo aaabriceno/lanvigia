@@ -94,6 +94,7 @@
     external: "Direcciones fuera de tu red con las que se comunican tus equipos.",
     programs: "Programas de esta computadora que usan la red en este momento. Se actualiza cada 3 segundos mientras miras esta vista. Las conexiones muy breves pueden no aparecer. Para ver los de otros equipos haría falta un programa instalado en ellos.",
     usage: "La aplicación aprende cuánto sube este equipo en cada hora y avisa si lo supera por mucho, o si usa bastante la red a una hora en la que no solía hacerlo. Necesita 5 días distintos con tráfico medido.",
+    ipv6: "Direcciones IPv6 que este equipo usó hace poco. Es normal que tenga varias y que cambien: protege la privacidad. Su tráfico se suma al de la IPv4.",
     latency: "Tiempo que tarda el equipo en responder. Menos es mejor.",
     mac: "Identificador de la tarjeta de red.",
   };
@@ -104,8 +105,11 @@
     ["Other", "Otro"],
   ]);
 
-  // "192.0.2.10:443"; sin puerto (por ejemplo, un ping) solo la dirección.
-  const endpoint = (ip, port) => (port === null || port === undefined ? ip : `${ip}:${port}`);
+  // "192.0.2.10:443" o "[2001:db8::1]:443"; sin puerto (por ejemplo, un ping) solo la dirección.
+  const endpoint = (ip, port) => {
+    if (port === null || port === undefined) return ip;
+    return ip.includes(":") ? `[${ip}]:${port}` : `${ip}:${port}`;
+  };
 
   // Estado de un DNS visto: [texto, clase]. Sin ninguno autorizado no se juzga a nadie.
   const dnsStatus = (known, watching) => {

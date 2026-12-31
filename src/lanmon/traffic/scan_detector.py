@@ -6,7 +6,8 @@ from typing import Hashable, Optional
 
 _LOCAL_NETWORKS = tuple(
     ipaddress.ip_network(net)
-    for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16")
+    for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
+                "fc00::/7", "fe80::/10")
 )
 
 # Visitar muchos servidores de Internet es normal, salvo por estos puertos:

@@ -8,7 +8,7 @@ Aplicación de escritorio y terminal para el monitoreo de la red local: descubre
 
 - **Descubrimiento**: escanea la red local (ARP scan) y detecta IP, MAC, hostname y fabricante (vendor) de cada dispositivo conectado.
 - **Tracking de estado**: detecta cuándo un dispositivo se une o abandona la red, y guarda el historial.
-- **Tráfico por dispositivo**: mide bytes y paquetes transmitidos por cada dispositivo mediante captura pasiva.
+- **Tráfico por dispositivo**: mide bytes y paquetes transmitidos por cada dispositivo mediante captura pasiva, por IPv4 e IPv6.
 - **Lo habitual de cada equipo**: aprende cuánto usa la red cada dispositivo y avisa si sube mucho más que nunca o si se activa a una hora en la que no solía hacerlo.
 - **Identificación**: pregunta a cada equipo su nombre y modelo por mDNS, NetBIOS y SSDP. Puedes ponerle un nombre propio y marcarlo como conocido.
 - **Análisis de servicios**: el botón "Analizar" revisa los puertos más usados del equipo elegido.
@@ -94,11 +94,12 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
 - Sin permiso de captura (modo limitado) no hay datos de tráfico; actívalo desde el aviso superior.
 - «Programas» solo ve esta computadora, no los demás equipos. Los del sistema aparecen sin nombre si no hay permisos, y una conexión de menos de 3 segundos puede no verse. El nombre del sitio es orientativo: varios comparten la misma dirección.
 - «Verificado» significa que el archivo es el original del paquete, no que el programa sea inofensivo. Tampoco protege si alguien ya controla el equipo como administrador.
-- Los paquetes malformados se revisan solo en IPv4, y hacen falta tres del mismo equipo para avisar.
-- El aviso de actividad fuera de lo habitual necesita 5 días distintos con tráfico medido de ese equipo, y solo cuenta el tráfico IPv4 que llega a esta computadora: en una red con switch o Wi-Fi es casi siempre el suyo. Es una pista, no una prueba: una copia de seguridad grande también avisa. Si el equipo repite ese uso, pasa a ser lo habitual.
+- El tráfico IPv6 se suma al equipo que lo envía, reconocido por su MAC. Los equipos se buscan solo por IPv4: uno que use únicamente IPv6 no aparece.
+- En los paquetes malformados hacen falta tres del mismo equipo para avisar.
+- El aviso de actividad fuera de lo habitual necesita 5 días distintos con tráfico medido de ese equipo, y solo cuenta el tráfico que llega a esta computadora: en una red con switch o Wi-Fi es casi siempre el suyo. Es una pista, no una prueba: una copia de seguridad grande también avisa. Si el equipo repite ese uso, pasa a ser lo habitual.
 - La IP junto a cada sitio consultado sale de la respuesta del DNS; sin esa respuesta aparece «—».
-- El aviso de DNS solo ve las respuestas que llegan a este equipo: en una red con switch o Wi-Fi son casi siempre las suyas. No ve el DNS cifrado ni IPv6.
-- La tabla de puertos permitidos no revisa IPv6, y no detecta un programa malicioso que use un puerto permitido, como el 443.
+- El aviso de DNS solo ve las respuestas que llegan a este equipo: en una red con switch o Wi-Fi son casi siempre las suyas. No ve el DNS cifrado.
+- La tabla de puertos permitidos no detecta un programa malicioso que use un puerto permitido, como el 443.
 - Analiza solo redes propias o en las que tengas autorización.
 
 ## Stack

@@ -22,7 +22,7 @@ FindingKind = Literal["server", "client", "mac"]
 
 
 def validate_servers(value: Any) -> list[str]:
-    """Lista de IPv4 sin repetir, en el orden en que se escribieron."""
+    """Lista de direcciones IP sin repetir, en el orden en que se escribieron."""
     if not isinstance(value, list):
         raise ValueError("debe ser una lista")
     servers: dict[str, None] = {}
@@ -30,11 +30,13 @@ def validate_servers(value: Any) -> list[str]:
         try:
             if not isinstance(item, str):
                 raise ValueError
-            address = ipaddress.IPv4Address(item.strip())
+            address = ipaddress.ip_address(item.strip())
         except ValueError:
-            raise ValueError(f"«{str(item)[:40]}» no es una dirección IPv4. Ejemplo: 192.0.2.1") from None
+            raise ValueError(f"«{str(item)[:40]}» no es una dirección IP. Ejemplo: 192.0.2.1") from None
         if address.is_loopback or address.is_multicast or address.is_unspecified or address.packed == b"\xff" * 4:
             raise ValueError(f"«{address}» no puede ser un servidor DNS de la red")
+        if isinstance(address, ipaddress.IPv6Address) and (address.is_link_local or address.scope_id):
+            raise ValueError(f"«{address}» es de un equipo de tu red: escribe su IPv4")
         servers[str(address)] = None
     if len(servers) > MAX_SERVERS:
         raise ValueError(f"se admiten hasta {MAX_SERVERS} servidores")

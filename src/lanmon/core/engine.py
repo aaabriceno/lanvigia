@@ -102,6 +102,7 @@ class LanMonitorEngine:
         try:
             devices = self.scanner.scan()
             self.analyzer.add_own_ips({d.ip for d in devices if d.discovery_method == "local_iface"})
+            self.sniffer.update_devices((d.mac, d.ip) for d in devices)
             if self.audit_logger is not None:
                 self.audit_logger.log("scan_completed", device_count=len(devices))
         except Exception as exc:

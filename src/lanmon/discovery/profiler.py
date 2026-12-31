@@ -100,6 +100,21 @@ def discover_local_subnets(
     return interfaces
 
 
+def local_ipv6_prefixes(interface: Optional[str] = None) -> frozenset[str]:
+    """Redes IPv6 (/64) de esta computadora. Sus vecinos tienen direcciones de las mismas redes."""
+    found: set[str] = set()
+    for name, addresses in psutil.net_if_addrs().items():
+        if name != interface if interface else _is_virtual_bridge(name):
+            continue
+        for item in addresses:
+            if item.family != socket.AF_INET6:
+                continue
+            address = ipaddress.IPv6Address(item.address.split("%")[0])
+            if not address.is_loopback and not address.is_link_local:
+                found.add(str(ipaddress.IPv6Network((address, 64), strict=False)))
+    return frozenset(found)
+
+
 def is_randomized_mac(mac: Optional[str]) -> bool:
     """Detecta si una MAC es administrada localmente / aleatoria (bit LAA activo)."""
     if not mac or mac.startswith("l3:") or ":" not in mac:

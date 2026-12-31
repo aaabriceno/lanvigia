@@ -38,6 +38,7 @@ test("duración de las alertas", () => {
 test("direcciones con puerto", () => {
   assert.equal(L.endpoint("192.0.2.10", 443), "192.0.2.10:443");
   assert.equal(L.endpoint("192.0.2.10", null), "192.0.2.10");
+  assert.equal(L.endpoint("2001:db8::1", 443), "[2001:db8::1]:443");
   assert.equal(L.protocol("TCP-Other"), "TCP");
   assert.equal(L.protocol("HTTPS"), "HTTPS");
 });

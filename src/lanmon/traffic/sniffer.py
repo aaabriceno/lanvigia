@@ -5,16 +5,17 @@ import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
-from typing import Any, Optional
+from functools import lru_cache, partial
+from typing import Any, Iterable, Optional
 
 from lanmon.core.event_bus import EventBus
-from lanmon.discovery.profiler import discover_local_subnets
+from lanmon.discovery.profiler import discover_local_subnets, local_ipv6_prefixes
 from lanmon.frames import (
     PROTO_ICMP,
     PROTO_TCP,
     PROTO_UDP,
     ArpFrame,
+    IpFrame,
     parse_dns_answer,
     parse_dns_question,
     parse_frame,
@@ -67,6 +68,8 @@ _WELL_KNOWN_UDP_PORTS: dict[int, str] = {
 # Un escaneo crea miles de conexiones de un paquete: a partir de aquí no se listan más.
 MAX_FLOWS = 5000
 MAX_REMOTE_IPS = 2000
+MAX_IPV6_PER_DEVICE = 8  # cambian a menudo por privacidad: se recuerdan las últimas
+_LINK_LOCAL = ipaddress.IPv6Network("fe80::/10")
 
 
 @dataclass
@@ -109,6 +112,11 @@ class TrafficStats:
             peers=dict(self.peers),
             last_ttl=self.last_ttl,
         )
+
+
+def _in_networks(networks: tuple[ipaddress.IPv6Network, ...], ip: str) -> bool:
+    address = ipaddress.IPv6Address(ip)
+    return any(address in net for net in networks)
 
 
 @lru_cache(maxsize=8192)
@@ -202,10 +210,66 @@ class Sniffer:
         self._thread: Optional[threading.Thread] = None
         self._helper_proc: Optional[subprocess.Popen[bytes]] = None
         self._is_monitored_ip = lru_cache(maxsize=8192)(self._check_monitored_ip)
+        # Un equipo tiene varias IPv6 que cambian: se reconoce por su MAC y se cuenta en su IPv4.
+        self._ip_by_mac: dict[str, str] = {}
+        self._ipv6_networks: tuple[ipaddress.IPv6Network, ...] = (_LINK_LOCAL,)
+        self._ipv6_by_mac: dict[str, dict[str, None]] = {}  # la más reciente, al final
+        self._is_neighbor = lru_cache(maxsize=8192)(partial(_in_networks, self._ipv6_networks))
         # motivo -> (última vez que se escribió, cuántos se omitieron desde entonces)
         self._malformed: dict[str, tuple[float, int]] = {}
 
+    def update_devices(self, devices: Iterable[tuple[str, str]]) -> None:
+        """Recibe los equipos (MAC, IPv4) del último escaneo, para saber de quién es cada IPv6."""
+        found: dict[str, set[str]] = {}
+        for mac, ip in devices:
+            found.setdefault(mac.lower(), set()).add(ip)
+        with self._lock:
+            old = self._ip_by_mac
+            current = {mac: old[mac] if old.get(mac) in ips else min(ips) for mac, ips in found.items()}
+            taken = set(current.values())
+            # Uno que no respondió esta vez sigue siendo el mismo, salvo que otro use ya su IP.
+            kept = {mac: ip for mac, ip in old.items() if mac not in current and ip not in taken}
+            self._ip_by_mac = {**kept, **current} if len(kept) < MAX_REMOTE_IPS else current
+            self._ipv6_by_mac = {mac: ips for mac, ips in self._ipv6_by_mac.items() if mac in self._ip_by_mac}
+        networks = (_LINK_LOCAL, *map(ipaddress.IPv6Network, sorted(local_ipv6_prefixes(self.interface))))
+        if networks != self._ipv6_networks:
+            self._ipv6_networks = networks
+            self._is_neighbor = lru_cache(maxsize=8192)(partial(_in_networks, networks))
+
+    def ipv6_addresses(self) -> dict[str, list[str]]:
+        """Direcciones IPv6 vistas de cada equipo (por MAC), de la más reciente a la más antigua."""
+        with self._lock:
+            return {mac: list(reversed(ips)) for mac, ips in self._ipv6_by_mac.items()}
+
+    def _find_devices(self, parsed: IpFrame, src_mac: str) -> Optional[tuple[str, str]]:
+        """Cambia las IPv6 de la red por la IPv4 de su equipo. None si no se sabe de quién son.
+
+        La MAC solo dice de quién es una dirección de esta red: lo que viene de Internet trae
+        la MAC del router.
+        """
+        src, dst = parsed.src_ip, parsed.dst_ip
+        if self._is_neighbor(src):
+            owner = self._ip_by_mac.get(src_mac)
+            if owner is None:
+                return None
+            with self._lock:
+                seen = self._ipv6_by_mac.setdefault(src_mac, {})
+                if next(reversed(seen), None) != src:
+                    seen.pop(src, None)
+                    seen[src] = None
+                    if len(seen) > MAX_IPV6_PER_DEVICE:
+                        del seen[next(iter(seen))]
+            src = owner
+        if self._is_neighbor(dst):
+            owner = self._ip_by_mac.get(parsed.dst_mac)
+            if owner is None:
+                return None
+            dst = owner
+        return None if src == parsed.src_ip and dst == parsed.dst_ip else (src, dst)
+
     def _check_monitored_ip(self, ip: str) -> bool:
+        if ":" in ip:  # las de los equipos de la red ya llegan como IPv4
+            return False
         if not self._monitored_networks:
             return True
         try:
@@ -236,25 +300,32 @@ class Sniffer:
         except ValueError as exc:
             self._log_malformed(str(exc))
             return
-        if parsed is None:  # IPv6 y otros: normales, todavía no se miden
+        if parsed is None:  # otros protocolos: normales, no se miden
             return
         if isinstance(parsed, ArpFrame):
             self._record_arp(parsed, now)
             return
+        src_ip, dst_ip = parsed.src_ip, parsed.dst_ip
+        if ":" in src_ip:
+            known = self._find_devices(parsed, frame[6:12].hex(":"))
+            if known is None or parsed.is_upkeep:
+                return
+            src_ip, dst_ip = known
         dns = None
         if parsed.proto == PROTO_UDP and (
             parsed.dst_port in (53, 5353) or parsed.src_port in (53, 5353)
         ):
             dns = parse_dns_question(parsed.payload)
         self._record_ip(
-            parsed.src_ip, parsed.dst_ip, parsed.dst_mac, parsed.length, parsed.ttl,
+            src_ip, dst_ip, parsed.dst_mac, parsed.length, parsed.ttl,
             parsed.proto, parsed.src_port, parsed.dst_port, parsed.tcp_flags, dns, now,
+            (parsed.src_ip, parsed.dst_ip),
         )
         if parsed.defect and self._analyzer is not None:
-            self._analyzer.observe_malformed(parsed.src_ip, parsed.dst_ip, parsed.defect, timestamp=now)
+            self._analyzer.observe_malformed(src_ip, dst_ip, parsed.defect, timestamp=now)
         if parsed.src_port == DNS_PORT:
             self._check_dns_reply(
-                parsed.src_ip, parsed.dst_ip, frame[6:12].hex(":"),
+                src_ip, dst_ip, frame[6:12].hex(":"),
                 parsed.proto, parsed.tcp_flags, parsed.payload, now,
             )
 
@@ -295,8 +366,12 @@ class Sniffer:
         tcp_flags: int,
         dns: Optional[tuple[str, str]],
         now: float,
+        addresses: tuple[str, str],
     ) -> None:
-        """Suma el paquete a las estadísticas y lo pasa al analizador."""
+        """Suma el paquete a las estadísticas y lo pasa al analizador.
+
+        `addresses` son las del paquete: en IPv6, las conversaciones muestran las reales.
+        """
         protocol = _protocol_name(proto, src_port, dst_port)
         track_src = self._is_monitored_ip(src_ip)
         track_dst = self._is_monitored_ip(dst_ip)
@@ -313,6 +388,7 @@ class Sniffer:
 
             elif (
                 proto != PROTO_ICMP  # los avisos de los routers del camino no son equipos
+                and ":" not in src_ip
                 and is_local_ip(src_ip)
                 and len(self._remote_ips) < MAX_REMOTE_IPS
             ):
@@ -326,7 +402,7 @@ class Sniffer:
                 d.peers[src_ip] = d.peers.get(src_ip, 0) + pkt_len
 
             if track_src or track_dst:
-                self._add_to_flow(src_ip, src_port, dst_ip, dst_port, proto, tcp_flags, protocol, pkt_len)
+                self._add_to_flow(addresses[0], src_port, addresses[1], dst_port, proto, tcp_flags, protocol, pkt_len)
 
             if dns and dns[0] and track_src:
                 self._dns_queries.append(
