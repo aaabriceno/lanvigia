@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Optional
 
 from lanmon.discovery.scanner import Device
+from lanmon.programs import Program
 from lanmon.tracker.tracker import Event
 from lanmon.traffic.analyzer import AnomalyAlert, TrafficPatternSummary
 from lanmon.traffic.sniffer import TrafficStats
@@ -63,6 +64,40 @@ def _fit_columns(width: Optional[int]) -> list[tuple[str, int, bool]]:
 def _cell(value: Optional[str], width: int, right: bool) -> str:
     text = _truncate(value, width)
     return text.rjust(width) if right else text.ljust(width)
+
+
+_STATE_TEXT = {"open": "Conectado", "connecting": "Conectando", "closing": "Cerrando"}
+
+
+def _port_text(port: int, protocol: str, service: Optional[str]) -> str:
+    return f"{port} {protocol}" + (f" · {service}" if service else "")
+
+
+def render_programs(programs: list[Program], width: Optional[int] = None) -> str:
+    """Programas de esta computadora que usan la red, con sus destinos."""
+    lines = [" LAN Monitor — Programas que usan la red en esta computadora", ""]
+    if not programs:
+        lines.append("  Ningún programa está usando la red ahora.")
+    for program in programs:
+        name = "Sin permiso para ver el programa" if program.hidden else program.name
+        lines.append(name + (f"  ({program.path})" if program.path else ""))
+        if program.hidden:
+            lines.append("  Son del sistema o de otro usuario. Para verlos ejecuta el programa como administrador.")
+        if program.temporary:
+            lines.append("  REVISAR: se ejecuta desde una carpeta temporal.")
+        ip_width = max((len(d.ip) for d in program.destinations), default=0)
+        for d in program.destinations:
+            times = f" ×{d.count}" if d.count > 1 else ""
+            # El servicio va al final: es lo único que se recorta en una terminal estrecha.
+            state = f"[{_STATE_TEXT[d.state]}{times}]"
+            lines.append(f"  -> {d.ip:<{ip_width}} {state} {_port_text(d.port, d.protocol, d.service)}")
+        if program.listening:
+            ports = ", ".join(_port_text(p.port, p.protocol, p.service) for p in program.listening)
+            lines.extend(textwrap.wrap(
+                f"Espera conexiones en: {ports}", width=width or 100, initial_indent="  ", subsequent_indent="    "
+            ))
+        lines.append("")
+    return "\n".join(line if width is None else _truncate(line, width) if line else "" for line in lines)
 
 
 def render(

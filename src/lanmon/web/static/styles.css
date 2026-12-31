@@ -1826,3 +1826,19 @@ td > .kind,
 td > .device-type { vertical-align: middle; }
 
 #tab-security .split-2col { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+
+/* Programas de esta computadora */
+#tab-programs .grid-table td { white-space: normal; }
+#tab-programs .tag { white-space: nowrap; }
+
+.program-row td { background: var(--bg-hover); }
+
+.program-path {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.grid-table td.program-target {
+  padding-left: 24px;
+  overflow-wrap: anywhere;
+}

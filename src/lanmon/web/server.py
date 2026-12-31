@@ -32,6 +32,7 @@ from lanmon.discovery.scanner import (
     validate_subnet,
 )
 from lanmon.discovery.services import SERVICE_NAMES, service_name
+from lanmon.programs import ProgramsUnavailable, read_programs
 from lanmon.security.keyring_store import (
     KeyManager,
     get_default_audit_log_path,
@@ -301,6 +302,24 @@ class LanMonitorSessionManager:
         with self._lock:
             engine = self._engine
         return engine.analyzer.dns_servers() if engine is not None else []
+
+    def programs(self) -> list[dict[str, Any]]:
+        """Programas de esta computadora que usan la red ahora mismo."""
+        with self._lock:
+            engine = self._engine
+        if engine is None:
+            raise DeviceActionError(409, "El monitor está bloqueado.")
+
+        def find_domains(ips: list[str]) -> dict[str, str]:
+            try:
+                return engine.db.get_domains_for_ips(ips)
+            except Exception:  # la base puede cerrarse mientras tanto: se muestran solo las IP
+                return {}
+
+        try:
+            return [asdict(program) for program in read_programs(find_domains=find_domains)]
+        except ProgramsUnavailable as exc:
+            raise DeviceActionError(503, str(exc)) from exc
 
     def clear_history(self) -> int:
         with self._lock:
@@ -1207,6 +1226,13 @@ def create_app(
     def api_dns_servers():
         """DNS que han respondido en la red, para elegir los autorizados en Ajustes."""
         return manager.dns_servers()
+
+    @app.get("/api/programs")
+    def api_programs():
+        try:
+            return manager.programs()
+        except DeviceActionError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
     @app.get("/api/ports")
     def api_ports():

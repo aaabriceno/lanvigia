@@ -90,6 +90,7 @@
     dns: "Nombres de sitios que los equipos preguntaron por DNS sin cifrar, y la dirección IP que recibieron. Un sitio puede usar varias IP, y varios sitios pueden compartir una.",
     flows: "Conexiones del último ciclo, con sus puertos. El origen es quien la inició; el puerto del destino suele indicar el servicio.",
     external: "Direcciones fuera de tu red con las que se comunican tus equipos.",
+    programs: "Programas de esta computadora que usan la red en este momento. Se actualiza cada 3 segundos mientras miras esta vista. Las conexiones muy breves pueden no aparecer. Para ver los de otros equipos haría falta un programa instalado en ellos.",
     latency: "Tiempo que tarda el equipo en responder. Menos es mejor.",
     mac: "Identificador de la tarjeta de red.",
   };
@@ -151,6 +152,38 @@
   // "192.0.2.10 y 2 más"; "—" si no se vio la respuesta.
   const addressList = (ips) =>
     ips.length > 1 ? `${ips[0]} y ${ips.length - 1} más` : ips[0] || "—";
+
+  // Estado de una conexión de un programa: [texto, clase].
+  const CONNECTION_STATES = new Map([
+    ["open", ["Conectado", "tag tag-ok"]],
+    ["connecting", ["Conectando", "tag"]],
+    ["closing", ["Cerrando", "tag"]],
+  ]);
+  const connectionState = (state) => CONNECTION_STATES.get(state) || [state, "tag"];
+
+  // "443 · Página web segura (HTTPS)"; UDP se indica porque lo habitual es TCP.
+  const portLabel = (p) =>
+    `${p.port}${p.protocol === "UDP" ? " UDP" : ""}${p.service ? ` · ${p.service}` : ""}`;
+
+  const programName = (p) => (p.hidden ? "Sin permiso para ver el programa" : p.name);
+
+  // Si coincide el programa se ven todos sus destinos; si no, solo los que coinciden.
+  function filterPrograms(programs, query) {
+    const q = query.trim().toLowerCase();
+    if (!q) return programs;
+    const has = (...values) => values.filter(Boolean).join(" ").toLowerCase().includes(q);
+    return programs
+      .map((p) =>
+        has(programName(p), p.path)
+          ? p
+          : {
+              ...p,
+              destinations: p.destinations.filter((d) => has(d.domain, d.ip, portLabel(d))),
+              listening: p.listening.filter((l) => has(portLabel(l))),
+            }
+      )
+      .filter((p) => p.destinations.length || p.listening.length);
+  }
 
   const SUBNET_STATUS = new Map([
     ["scanned", "Se escanea"],
@@ -248,6 +281,10 @@
     duration,
     alertSpan,
     addressList,
+    connectionState,
+    portLabel,
+    programName,
+    filterPrograms,
     dnsStatus,
     kindIcon,
     severityClass,

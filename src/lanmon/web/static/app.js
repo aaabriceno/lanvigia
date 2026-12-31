@@ -22,6 +22,10 @@
     inspectorKey: null,
     knownMacs: null,
     composing: false,
+    programs: null, // última lista recibida; null mientras carga
+    programsError: "",
+    programsBusy: false,
+    openPrograms: new Set(),
     activeTab: "topology",
     showExternalNodes: true,
     inspectorOpen: true,
@@ -230,7 +234,13 @@
     $("global-search").addEventListener("input", () => {
       renderDevicesTable();
       renderDnsAndFlows();
+      renderPrograms();
     });
+
+    // Solo se consulta con la vista abierta: no gasta nada en segundo plano.
+    setInterval(() => {
+      if (state.activeTab === "programs" && !document.hidden) loadPrograms();
+    }, 3000);
 
     $("btn-enable-capture").addEventListener("click", openCaptureDialog);
     $("btn-capture-allow").addEventListener("click", requestCapture);
@@ -322,6 +332,7 @@
       pane.classList.toggle("hidden", !active);
     });
     renderCharts();
+    if (tabName === "programs") loadPrograms();
   }
 
   async function refreshStatus() {
@@ -1481,6 +1492,116 @@
         flowsBody.appendChild(tr);
       });
     }
+  }
+
+  async function loadPrograms() {
+    if (state.programsBusy || !state.status?.unlocked) return;
+    state.programsBusy = true;
+    const before = JSON.stringify([state.programs, state.programsError]);
+    try {
+      state.programs = await apiFetch("/api/programs");
+      state.programsError = "";
+    } catch (err) {
+      state.programs = null;
+      state.programsError = err.message;
+    } finally {
+      state.programsBusy = false;
+    }
+    // Sin cambios no se redibuja: así se puede seleccionar texto con calma.
+    if (JSON.stringify([state.programs, state.programsError]) !== before) renderPrograms();
+  }
+
+  function programHeader(p) {
+    const tr = el("tr", "program-row");
+    const td = el("td");
+    td.colSpan = 2;
+    td.appendChild(el("strong", "", labels.programName(p)));
+    if (p.path) td.appendChild(el("div", "muted program-path", p.path));
+    if (p.hidden) {
+      td.appendChild(el("div", "muted program-path", "Son del sistema o de otro usuario, y el sistema no deja identificarlos."));
+    }
+    if (p.temporary) {
+      td.appendChild(
+        el(
+          "div",
+          "program-path",
+          "Se ejecuta desde una carpeta temporal. Es normal en instaladores y en programas AppImage; si no lo reconoces, revísalo."
+        )
+      );
+    }
+    tr.appendChild(td);
+    const tdState = el("td");
+    if (p.temporary) tdState.appendChild(el("span", "tag tag-warn", "Revisar"));
+    tr.appendChild(tdState);
+    return tr;
+  }
+
+  function destinationRow(d) {
+    const tr = el("tr");
+    const target = el("td", "program-target", d.domain ? `${d.domain} (${d.ip})` : d.ip);
+    if (d.domain) target.title = "Sitio según la última respuesta DNS. Varios sitios pueden compartir una dirección.";
+    tr.appendChild(target);
+    tr.appendChild(el("td", "", labels.portLabel(d)));
+    const [text, className] = labels.connectionState(d.state);
+    const tdState = el("td");
+    tdState.appendChild(el("span", className, d.count > 1 ? `${text} ×${d.count}` : text));
+    tr.appendChild(tdState);
+    return tr;
+  }
+
+  function renderPrograms() {
+    const tbody = $("programs-tbody");
+    const message = (text) => {
+      const tr = el("tr");
+      const td = el("td", "empty-state", text);
+      td.colSpan = 3;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    };
+    const focused = document.activeElement?.dataset?.program;
+    clearEl(tbody);
+    $("programs-count").textContent = "";
+    if (state.programsError) return message(state.programsError);
+    if (!state.programs) return message("Leyendo los programas…");
+    const query = $("global-search").value || "";
+    const programs = labels.filterPrograms(state.programs, query);
+    if (!programs.length) {
+      return message(query.trim() ? "Nada coincide con la búsqueda." : "Ningún programa está usando la red ahora.");
+    }
+    const known = programs.filter((p) => !p.hidden).length;
+    $("programs-count").textContent = known === 1 ? "1 programa usa la red" : `${known} programas usan la red`;
+
+    const LIMIT = 5;
+    programs.forEach((p) => {
+      const id = `${p.name}|${p.path}`;
+      const open = state.openPrograms.has(id);
+      tbody.appendChild(programHeader(p));
+      p.destinations.slice(0, open ? undefined : LIMIT).forEach((d) => tbody.appendChild(destinationRow(d)));
+      if (p.destinations.length > LIMIT) {
+        const tr = el("tr");
+        const td = el("td", "program-target");
+        td.colSpan = 3;
+        const more = el("button", "link-btn", open ? "Ver menos" : `Ver ${p.destinations.length - LIMIT} más`);
+        more.type = "button";
+        more.dataset.program = id;
+        more.addEventListener("click", () => {
+          if (!state.openPrograms.delete(id)) state.openPrograms.add(id);
+          renderPrograms();
+        });
+        td.appendChild(more);
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        if (focused === id) more.focus({ preventScroll: true });
+      }
+      if (p.listening.length) {
+        const tr = el("tr");
+        const td = el("td", "program-target muted", `Espera conexiones en: ${p.listening.map(labels.portLabel).join(", ")}`);
+        td.title = "Otros equipos podrían conectarse a estos puertos si el cortafuegos lo permite.";
+        td.colSpan = 3;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+    });
   }
 
   function renderEventsTable() {

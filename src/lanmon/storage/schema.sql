@@ -70,6 +70,8 @@ CREATE TABLE IF NOT EXISTS dns_answers (
     PRIMARY KEY (domain, ip)
 );
 
+CREATE INDEX IF NOT EXISTS idx_dns_answers_ip ON dns_answers (ip);
+
 CREATE TABLE IF NOT EXISTS subnets (
     cidr TEXT PRIMARY KEY,
     source TEXT NOT NULL,

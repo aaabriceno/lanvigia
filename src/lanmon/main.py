@@ -10,10 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from lanmon.cli.display import render
+from lanmon.cli.display import render, render_programs
 from lanmon.core.event_bus import EventBus
 from lanmon.core.factory import default_engine_factory
 from lanmon.discovery.scanner import validate_subnet
+from lanmon.programs import ProgramsUnavailable, read_programs
 from lanmon.security.keyring_store import (
     KeyManager,
     get_default_audit_log_path,
@@ -69,8 +70,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--interval",
         type=float,
-        default=10.0,
-        help="Intervalo entre ciclos de escaneo en segundos (default: 10.0)",
+        default=None,
+        help="Segundos entre actualizaciones (por defecto: 10, o 3 con --programs)",
     )
     parser.add_argument(
         "--profile-ports",
@@ -91,6 +92,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--once",
         action="store_true",
         help="Hacer un solo escaneo, mostrar el resultado y salir",
+    )
+    parser.add_argument(
+        "--programs",
+        action="store_true",
+        help="Mostrar qué programas de esta computadora usan la red, sin escanear. Con --once, una sola vez",
     )
     parser.add_argument(
         "--run-as",
@@ -225,10 +231,31 @@ class StopSignal:
             raise KeyboardInterrupt
 
 
+def _show_programs(once: bool, interval: Optional[float], interactive: bool) -> int:
+    """Lista de programas en vivo. No escanea, no guarda nada ni pide la clave."""
+    try:
+        while True:
+            width = shutil.get_terminal_size().columns if interactive else None
+            output = render_programs(read_programs(), width)
+            print(("\033[2J\033[H" if interactive and not once else "") + output, flush=True)
+            if once:
+                return 0
+            time.sleep(max(1.0, 3.0 if interval is None else interval))
+    except ProgramsUnavailable as exc:
+        print(f"Error: {exc} Prueba a ejecutarlo como administrador.", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 0
+
+
 def main(argv: Optional[list[str]] = None, stop: Optional[StopSignal] = None) -> int:
     stop = stop or StopSignal()
     interactive = _prepare_terminal()
     args = build_arg_parser().parse_args(argv)
+
+    if args.programs:
+        # Antes de bajar de root: con sudo también se ven los programas del sistema.
+        return _show_programs(args.once, args.interval, interactive)
 
     ok, detail = _enforce_least_privilege(args.run_as)
     if not ok:
@@ -288,7 +315,7 @@ def main(argv: Optional[list[str]] = None, stop: Optional[StopSignal] = None) ->
             print(("\033[2J\033[H" if live else "") + output, flush=True)
             if args.once:
                 return 1 if problems else 0
-            time.sleep(max(1.0, args.interval))
+            time.sleep(max(1.0, 10.0 if args.interval is None else args.interval))
     except KeyboardInterrupt:
         print("\nDeteniendo monitor de red...", flush=True)
     finally:

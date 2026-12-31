@@ -132,6 +132,13 @@
             </svg>
             <span>Tráfico y DNS</span>
           </button>
+          <button class="nav-item" data-tab="programs" role="tab" aria-selected="false">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
+              <rect x="1.5" y="2.500" width="13" height="11" rx="1"></rect>
+              <path d="M1.5 5.500h13M4 8l2 1.500L4 11M8 11h3.500"></path>
+            </svg>
+            <span>Programas</span>
+          </button>
           <button class="nav-item" data-tab="events" role="tab" aria-selected="false">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4">
               <path d="M3 4h10M3 8h10M3 12h7"></path>
@@ -323,6 +330,26 @@
                 </table>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- Programas de esta computadora que usan la red -->
+        <section id="tab-programs" class="view-pane hidden">
+          <div class="pane-toolbar">
+            <div class="pane-title" data-help="programs">Programas de esta computadora</div>
+            <span id="programs-count" class="muted"></span>
+          </div>
+          <div class="grid-scroll">
+            <table class="grid-table compact">
+              <thead>
+                <tr>
+                  <th>Programa y destino</th>
+                  <th>Puerto y servicio</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody id="programs-tbody"></tbody>
+            </table>
           </div>
         </section>
 

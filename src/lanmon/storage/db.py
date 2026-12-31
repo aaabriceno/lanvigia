@@ -561,6 +561,20 @@ class Database:
 
         return self._run_with_retry(_op)
 
+    def get_domains_for_ips(self, ips: list[str]) -> dict[str, str]:
+        """Último dominio que el DNS relacionó con cada dirección. Es orientativo: varios pueden compartirla."""
+        def _op() -> dict[str, str]:
+            domains: dict[str, str] = {}
+            for ip in ips[:1000]:
+                row = self._conn.execute(
+                    "SELECT domain FROM dns_answers WHERE ip = ? ORDER BY timestamp DESC, domain LIMIT 1", (ip,)
+                ).fetchone()
+                if row is not None:
+                    domains[ip] = row["domain"]
+            return domains
+
+        return self._run_with_retry(_op)
+
     def purge_history(self, before: Optional[float] = None) -> int:
         """Borra el historial anterior a `before`, o todo si es None. Conserva los dispositivos."""
         def _op() -> int:

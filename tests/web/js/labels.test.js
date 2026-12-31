@@ -84,3 +84,21 @@ test("alertas por tipo", () => {
   assert.equal(L.severityClass("critical"), "tag tag-solid");
   assert.equal(L.severityClass("low"), "tag");
 });
+
+test("programas: nombres, puertos y búsqueda", () => {
+  const web = { ip: "192.0.2.80", port: 443, protocol: "TCP", service: "HTTPS", domain: "ejemplo.com" };
+  const mail = { ip: "192.0.2.25", port: 25, protocol: "TCP", service: null, domain: null };
+  const list = [
+    { name: "navegador", path: "/usr/bin/navegador", hidden: false, destinations: [web, mail], listening: [] },
+    { name: "", path: null, hidden: true, destinations: [], listening: [{ port: 53, protocol: "UDP", service: "DNS" }] },
+  ];
+  assert.equal(L.portLabel(web), "443 · HTTPS");
+  assert.equal(L.portLabel(list[1].listening[0]), "53 UDP · DNS");
+  assert.equal(L.programName(list[1]), "Sin permiso para ver el programa");
+  assert.equal(L.filterPrograms(list, " ").length, 2);
+  assert.equal(L.filterPrograms(list, "NAVEG")[0].destinations.length, 2);
+  assert.deepEqual(L.filterPrograms(list, "ejemplo")[0].destinations, [web]);
+  assert.equal(L.filterPrograms(list, "dns")[0].hidden, true);
+  assert.equal(L.filterPrograms(list, "nada").length, 0);
+  assert.equal(L.connectionState("closing")[0], "Cerrando");
+});
