@@ -275,8 +275,13 @@
       )
     );
     $("dns-trusted-tbody").replaceChildren(
-      ...(trustedRows.length ? trustedRows : [dnsEmptyRow("Ninguno: los avisos de DNS están apagados.", 2)])
+      ...(trustedRows.length ? trustedRows : [dnsEmptyRow("Ninguno todavía.", 2)])
     );
+    $("dns-state").textContent = trusted.length
+      ? "Avisos encendidos: se avisa si responde un DNS que no esté en esta lista."
+      : "Avisos apagados: pulsa «Autorizar» en el DNS que uses normalmente para encenderlos.";
+    $("dns-state").classList.toggle("tag-ok", trusted.length > 0);
+    $("dns-state").classList.toggle("tag-warn", !trusted.length);
     const seenRows = seenDns.map((s) => {
       const known = trusted.includes(s.ip);
       const cells = [
@@ -284,16 +289,20 @@
         dnsCell(s.is_local ? "En tu red" : "Internet"),
         dnsCell(String(s.clients)),
       ];
-      const row = dnsRow(cells, known ? "" : "Autorizar", s.ip, () => addDns(s.ip));
-      if (known) row.lastChild.textContent = "Autorizado";
-      return row;
+      const status = document.createElement("span");
+      const [text, className] = window.LanmonLabels.dnsStatus(known, trusted.length > 0);
+      status.textContent = text;
+      status.className = className;
+      const statusCell = dnsCell("");
+      statusCell.appendChild(status);
+      return dnsRow([...cells, statusCell], known ? "" : "Autorizar", s.ip, () => addDns(s.ip));
     });
     $("dns-seen-tbody").replaceChildren(
-      ...(seenRows.length ? seenRows : [dnsEmptyRow("Todavía no se vio ninguna respuesta DNS sin cifrar.", 4)])
+      ...(seenRows.length ? seenRows : [dnsEmptyRow("Todavía no se vio ninguna respuesta DNS sin cifrar.", 5)])
     );
   }
 
-  const addDns = (ip) => save(() => ({ dns_servers: [...settings.dns_servers, ip] }), "DNS autorizado.");
+  const addDns = (ip) => save(() => ({ dns_servers: [...settings.dns_servers, ip] }), "DNS autorizado. Los avisos de DNS están encendidos.");
 
   async function refreshDns() {
     try {

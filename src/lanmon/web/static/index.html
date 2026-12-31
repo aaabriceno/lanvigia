@@ -532,6 +532,7 @@
               <h3>DNS autorizados</h3>
               <div class="setting setting-wide" data-keywords="dominio nombres falso suplantacion phishing servidor nextdns">
                 <div class="setting-text"><strong>Servidores en los que confías</strong><span>El DNS traduce los nombres de las webs a direcciones; uno falso puede llevarte a una copia de tu banco. Si agregas al menos uno, la aplicación avisa cuando responde otro o cuando el tuyo cambia de tarjeta de red. No bloquea nada y necesita la medición de tráfico.</span></div>
+                <p id="dns-state" class="tag dns-state" role="status"></p>
                 <form id="dns-form" class="port-rule-form">
                   <input id="dns-ip" class="set-input" type="text" required placeholder="192.0.2.1" aria-label="Dirección IP del servidor DNS" />
                   <button type="submit" class="tb-btn tb-btn-primary">Agregar</button>
@@ -542,9 +543,9 @@
                 </table>
               </div>
               <div class="setting setting-wide" data-keywords="detectados autorizar">
-                <div class="setting-text"><strong>Vistos en tu red</strong><span>Los que han respondido hace poco. «Autorizar» significa «confío en este, no avises». Los que no autorices siguen funcionando, pero la aplicación avisará cuando se usen. Autoriza solo los que reconozcas: normalmente tu router o el que configuraste. El DNS cifrado no aparece aquí.</span></div>
+                <div class="setting-text"><strong>Vistos en tu red</strong><span>Los que han respondido hace poco. «Autorizar» significa «confío en este, no avises». Los que no autorices siguen funcionando, pero la aplicación avisará cuando se usen: verás la alerta en «Seguridad» y en el panel derecho. Autoriza solo los que reconozcas: normalmente tu router o el que configuraste. El DNS cifrado no aparece aquí.</span></div>
                 <table class="grid-table compact port-rules">
-                  <thead><tr><th>Servidor</th><th>Dónde está</th><th>Equipos que lo usan</th><th aria-label="Autorizar"></th></tr></thead>
+                  <thead><tr><th>Servidor</th><th>Dónde está</th><th>Equipos</th><th>Estado</th><th aria-label="Autorizar"></th></tr></thead>
                   <tbody id="dns-seen-tbody"></tbody>
                 </table>
                 <div><button id="btn-dns-refresh" type="button" class="tb-btn">Actualizar lista</button></div>

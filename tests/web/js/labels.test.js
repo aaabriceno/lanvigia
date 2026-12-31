@@ -64,3 +64,9 @@ test("atajos de la ventana", () => {
   assert.equal(key("w", { shiftKey: true }), null);
   assert.equal(key("w", { repeat: true }), null);
 });
+
+test("estado de un DNS visto", () => {
+  assert.equal(L.dnsStatus(true, true)[0], "Autorizado");
+  assert.equal(L.dnsStatus(false, true)[0], "No autorizado");
+  assert.equal(L.dnsStatus(false, false)[0], "Sin decidir");
+});

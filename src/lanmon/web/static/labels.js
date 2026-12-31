@@ -103,6 +103,12 @@
   // "192.0.2.10:443"; sin puerto (por ejemplo, un ping) solo la dirección.
   const endpoint = (ip, port) => (port === null || port === undefined ? ip : `${ip}:${port}`);
 
+  // Estado de un DNS visto: [texto, clase]. Sin ninguno autorizado no se juzga a nadie.
+  const dnsStatus = (known, watching) => {
+    if (known) return ["Autorizado", "tag tag-ok"];
+    return watching ? ["No autorizado", "tag tag-danger"] : ["Sin decidir", "tag"];
+  };
+
   // Ctrl+W: segundo plano. Ctrl+Q: salir.
   const windowShortcut = (ev) =>
     (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && !ev.repeat
@@ -209,6 +215,7 @@
     duration,
     alertSpan,
     addressList,
+    dnsStatus,
     windowShortcut,
     channelStatus,
     vendor,
