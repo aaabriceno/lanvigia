@@ -11,6 +11,7 @@ from typing import Any, Optional
 from lanmon.core.event_bus import EventBus
 from lanmon.security.audit_log import AuditLogger
 from lanmon.traffic.analyzer import TrafficAnalyzer
+from lanmon.traffic.dns_monitor import DNS_PORT, is_dns_response
 from lanmon.traffic.scan_detector import is_local_ip
 from lanmon.traffic.frames import (
     PROTO_ICMP,
@@ -316,6 +317,14 @@ class Sniffer:
 
         dns = (dns_domain, dns_qtype or "") if dns_domain else None
         self._record_ip(src_ip, dst_ip, dst_mac, pkt_len, ttl, proto, src_port, dst_port, tcp_flags, dns, now)
+        if src_port == DNS_PORT:
+            try:
+                payload = bytes(packet[UDP].payload) if proto == PROTO_UDP else b""
+                src_mac = str(packet[Ether].src) if packet.haslayer(Ether) else ""
+            except (IndexError, AttributeError, TypeError, ValueError) as exc:
+                self._log_malformed(f"dns_parse_error: {exc}")
+                return
+            self._check_dns_reply(src_ip, dst_ip, src_mac, proto, tcp_flags, payload, now)
 
     def _process_frame(self, frame: bytes) -> None:
         """Igual que `_process_packet`, pero lee los bytes sin pasar por Scapy."""
@@ -339,6 +348,19 @@ class Sniffer:
             parsed.src_ip, parsed.dst_ip, parsed.dst_mac, parsed.length, parsed.ttl,
             parsed.proto, parsed.src_port, parsed.dst_port, parsed.tcp_flags, dns, now,
         )
+        if parsed.src_port == DNS_PORT:
+            self._check_dns_reply(
+                parsed.src_ip, parsed.dst_ip, frame[6:12].hex(":"),
+                parsed.proto, parsed.tcp_flags, parsed.payload, now,
+            )
+
+    def _check_dns_reply(
+        self, src_ip: str, dst_ip: str, src_mac: str, proto: int, tcp_flags: int, payload: bytes, now: float
+    ) -> None:
+        """Pasa al analizador las respuestas DNS. En TCP cuenta el envío de datos (PSH), no un puerto abierto."""
+        answered = is_dns_response(payload) if proto == PROTO_UDP else proto == PROTO_TCP and bool(tcp_flags & 0x08)
+        if answered and self._analyzer is not None:
+            self._analyzer.observe_dns_reply(src_ip, dst_ip, src_mac, timestamp=now)
 
     def _record_arp(self, arp: ArpFrame, now: float) -> None:
         if self._analyzer is None:

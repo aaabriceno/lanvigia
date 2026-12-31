@@ -7,11 +7,14 @@ from typing import Any, Literal, Optional
 
 from lanmon.core.event_bus import EventBus
 from lanmon.own_probes import OwnProbes
+from lanmon.traffic.dns_monitor import DnsFinding, DnsMonitor
 from lanmon.traffic.frames import PROTO_TCP
 from lanmon.traffic.port_policy import PortMonitor, PortPolicy, Violation
-from lanmon.traffic.scan_detector import ScanDetector, ScanEpisode
+from lanmon.traffic.scan_detector import ScanDetector, ScanEpisode, is_local_ip
 
-AlertType = Literal["port_scan", "traffic_spike", "arp_spoofing", "broadcast_storm", "beaconing", "port_policy"]
+AlertType = Literal[
+    "port_scan", "traffic_spike", "arp_spoofing", "broadcast_storm", "beaconing", "port_policy", "rogue_dns"
+]
 Severity = Literal["low", "medium", "high", "critical"]
 
 # Repeticiones del mismo aviso separadas por menos de esto actualizan el aviso anterior.
@@ -23,6 +26,7 @@ _MAX_ALERTS = 500
 # Un contacto periódico es una ráfaga tras un silencio; sin silencio es una conexión continua.
 _BEACON_QUIET = 3.0
 _PORT_POLICY_GAP = 3600.0
+_DNS_GAP = 3600.0
 # Con más puertos que estos, un equipo recibe un solo aviso que los reúne.
 _MAX_PORT_ALERTS = 8
 
@@ -114,6 +118,8 @@ class TrafficAnalyzer:
         self._ports = PortMonitor()
         # Lo consulta el capturador en cada paquete: sin tabla activa no hay trabajo extra.
         self.watches_ports = False
+
+        self._dns = DnsMonitor()
 
         self._lock = threading.Lock()
         # timestamps de paquetes broadcast/multicast
@@ -230,6 +236,74 @@ class TrafficAnalyzer:
             metrics=metrics,
         )
 
+    def set_trusted_dns(self, servers: list[str]) -> None:
+        """Cambia los DNS autorizados; con la lista vacía no se avisa."""
+        with self._lock:
+            self._dns.set_trusted(servers)
+
+    def dns_servers(self) -> list[dict[str, Any]]:
+        """Servidores DNS que han respondido hace poco, estén autorizados o no."""
+        with self._lock:
+            return [
+                {
+                    "ip": s.ip,
+                    "is_local": is_local_ip(s.ip),
+                    "is_trusted": s.ip in self._dns.trusted,
+                    "clients": len(s.clients),
+                    "last_seen": s.last_seen,
+                }
+                for s in self._dns.servers()
+            ]
+
+    def observe_dns_reply(
+        self, server_ip: str, client_ip: str, server_mac: str = "", timestamp: Optional[float] = None
+    ) -> Optional[AnomalyAlert]:
+        """Comprueba quién respondió una consulta DNS."""
+        now = time.time() if timestamp is None else timestamp
+        with self._lock:
+            found = self._dns.observe_reply(server_ip, client_ip, server_mac.lower(), now)
+            if found is None:
+                return None
+            source = f"{found.kind}|{found.device}"
+            if found.kind == "mac":
+                source += "|" + "|".join(sorted((found.previous_mac, found.new_mac)))
+            group = self._open_group("rogue_dns", source, now, gap=_DNS_GAP)
+            return self._record_alert(self._dns_alert(found, now), group) if group is not None else None
+
+    def _dns_alert(self, found: DnsFinding, now: float) -> AnomalyAlert:
+        device = f"este equipo ({found.device})" if found.device in self._own_ips else found.device
+        metrics: dict[str, Any] = {"kind": found.kind, "servers": list(found.servers)[:20]}
+        if found.kind == "mac":
+            severity: Severity = "critical"
+            text = (
+                f"El DNS autorizado {found.device} respondió desde dos tarjetas de red distintas: "
+                f"{found.previous_mac} y {found.new_mac}. Puede ser una suplantación o un cambio de router"
+            )
+            metrics.update(previous_mac=found.previous_mac, new_mac=found.new_mac)
+        elif found.kind == "server":
+            severity = "high"
+            count = len(found.clients)
+            who = found.clients[0] if count == 1 else f"{count} equipos"
+            text = f"{device} respondió consultas DNS de {who} y no está autorizado"
+            metrics["clients"] = list(found.clients)[:20]
+        else:
+            severity = "medium"
+            names = found.servers
+            if len(names) == 1:
+                text = f"{device} usa el DNS {names[0]}, que no está autorizado"
+            else:
+                rest = f" y {len(names) - 5} más" if len(names) > 5 else ""
+                text = f"{device} usa {len(names)} DNS no autorizados: {', '.join(names[:5])}{rest}"
+        return AnomalyAlert(
+            alert_type="rogue_dns",
+            severity=severity,
+            source_ip=found.device,
+            source_mac=found.new_mac or self._arp_table.get(found.device),
+            description=text[0].upper() + text[1:],
+            timestamp=now,
+            metrics=metrics,
+        )
+
     def _open_group(
         self, alert_type: str, source_key: str, now: float, gap: float = _GROUP_GAP
     ) -> Optional[_AlertGroup]:
@@ -308,6 +382,7 @@ class TrafficAnalyzer:
         self._groups = {k: g for k, g in self._groups.items() if now - g.last_seen <= 86_400}
         self._scans.cleanup(now)
         self._ports.cleanup(now)
+        self._dns.cleanup(now)
 
     def observe_arp(
         self,

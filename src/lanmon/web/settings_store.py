@@ -8,11 +8,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 from lanmon.discovery.scanner import validate_subnet
+from lanmon.traffic.dns_monitor import validate_servers
 from lanmon.traffic.port_policy import DEFAULT_RULES, DIRECTIONS, validate_rules
 
 logger = logging.getLogger(__name__)
 
-ALERT_TYPES = ("arp_spoofing", "broadcast_storm", "port_scan", "beaconing", "traffic_spike", "port_policy")
+ALERT_TYPES = (
+    "arp_spoofing", "rogue_dns", "broadcast_storm", "port_scan", "beaconing", "traffic_spike", "port_policy",
+)
 COLUMNS = (
     "status", "name", "ip", "type", "vendor", "services", "download", "upload", "last_seen",
     "mac", "model", "latency",
@@ -44,6 +47,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "muted_alerts": [],
     "port_watch": [],  # sentidos que se vigilan; vacío: apagado
     "port_rules": DEFAULT_RULES,
+    "dns_servers": [],  # DNS autorizados; vacío: no se avisa
     # Avisos fuera de la app. La contraseña y la dirección del webhook no van aquí: están en el llavero.
     "notify_min_severity": "medium",
     "notify_details": False,  # incluir IP y descripción
@@ -62,6 +66,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "devices": ("columns", "default_sort", "analyze_ports"),
     "alerts": ("muted_alerts", "notify_new_device"),
     "ports": ("port_watch", "port_rules"),
+    "dns": ("dns_servers",),
     "notify": ("notify_min_severity", "notify_details", "notify_email", "notify_webhook"),
     "data": ("retention_days",),
 }
@@ -182,6 +187,7 @@ _VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "muted_alerts": _subset(ALERT_TYPES),
     "port_watch": _subset(DIRECTIONS),
     "port_rules": validate_rules,
+    "dns_servers": validate_servers,
     "notify_min_severity": _choice("low", "medium", "high"),
     "notify_details": _boolean,
     "notify_email": _notify_email,
@@ -193,7 +199,12 @@ _VALIDATORS: dict[str, Callable[[Any], Any]] = {
 
 
 # Nombres para los mensajes de error que ve el usuario.
-_NAMES = {"port_rules": "Puertos permitidos", "port_watch": "Avisar de puertos", "notify_email": "Correo"}
+_NAMES = {
+    "port_rules": "Puertos permitidos",
+    "port_watch": "Avisar de puertos",
+    "dns_servers": "DNS autorizados",
+    "notify_email": "Correo",
+}
 
 
 def validate_changes(changes: Any) -> dict[str, Any]:

@@ -267,6 +267,21 @@ def test_port_policy_reaches_the_engine(env):
     assert analyzer.watches_ports is False
 
 
+def test_trusted_dns_reaches_the_engine(env):
+    analyzer = env.manager._engine.analyzer
+    analyzer.observe_dns_reply("192.168.1.66", "192.168.1.50", "aa:bb:cc:00:00:66")
+    seen = env.client.get("/api/dns", headers=HEADERS).json()
+    assert [(s["ip"], s["is_trusted"]) for s in seen] == [("192.168.1.66", False)]
+    assert env.client.get("/api/dns").status_code == 401
+
+    assert env.post("/api/settings", dns_servers=["192.168.1.1"]).json()["dns_servers"] == ["192.168.1.1"]
+    assert env.manager._engine.analyzer is analyzer  # sin reiniciar la captura
+    assert analyzer.observe_dns_reply("192.168.1.66", "192.168.1.50", "aa:bb:cc:00:00:66")
+    bad = env.post("/api/settings", dns_servers=["abc"])
+    assert bad.status_code == 400 and "DNS autorizados" in bad.json()["detail"]
+    assert env.post("/api/settings/reset", section="dns").json()["dns_servers"] == []
+
+
 def test_port_alert_does_not_wait_for_the_scan(env, monkeypatch):
     import threading
     import time

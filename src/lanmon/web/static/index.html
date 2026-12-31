@@ -421,6 +421,7 @@
             <button type="button" class="nav-item" data-settings-tab="devices">Dispositivos</button>
             <button type="button" class="nav-item" data-settings-tab="alerts">Alertas</button>
             <button type="button" class="nav-item" data-settings-tab="ports">Puertos permitidos</button>
+            <button type="button" class="nav-item" data-settings-tab="dns">DNS autorizados</button>
             <button type="button" class="nav-item" data-settings-tab="notify">Correo y chat</button>
             <button type="button" class="nav-item" data-settings-tab="data">Datos</button>
             <button type="button" class="nav-item" data-settings-tab="about">Acerca de</button>
@@ -502,7 +503,7 @@
               </div>
               <div class="setting setting-wide" data-keywords="silenciar ocultar">
                 <div class="setting-text"><strong>Alertas visibles</strong><span>Las que desmarques se siguen registrando, pero no se muestran.</span></div>
-                <div id="set-alerts" class="check-grid"><label class="checkbox-row"><input type="checkbox" value="arp_spoofing" /><span>Posible suplantación de equipo</span></label><label class="checkbox-row"><input type="checkbox" value="port_scan" /><span>Escaneo de red</span></label><label class="checkbox-row"><input type="checkbox" value="traffic_spike" /><span>Pico de tráfico</span></label><label class="checkbox-row"><input type="checkbox" value="broadcast_storm" /><span>Exceso de mensajes de difusión</span></label><label class="checkbox-row"><input type="checkbox" value="beaconing" /><span>Conexiones periódicas</span></label><label class="checkbox-row"><input type="checkbox" value="port_policy" /><span>Puerto no permitido</span></label></div>
+                <div id="set-alerts" class="check-grid"><label class="checkbox-row"><input type="checkbox" value="arp_spoofing" /><span>Posible suplantación de equipo</span></label><label class="checkbox-row"><input type="checkbox" value="rogue_dns" /><span>DNS no autorizado</span></label><label class="checkbox-row"><input type="checkbox" value="port_scan" /><span>Escaneo de red</span></label><label class="checkbox-row"><input type="checkbox" value="traffic_spike" /><span>Pico de tráfico</span></label><label class="checkbox-row"><input type="checkbox" value="broadcast_storm" /><span>Exceso de mensajes de difusión</span></label><label class="checkbox-row"><input type="checkbox" value="beaconing" /><span>Conexiones periódicas</span></label><label class="checkbox-row"><input type="checkbox" value="port_policy" /><span>Puerto no permitido</span></label></div>
               </div>
             </section>
             <section data-settings-section="ports" class="hidden">
@@ -524,6 +525,28 @@
                   <thead><tr><th>Sentido</th><th>Puertos</th><th>Protocolo</th><th>Nota</th><th aria-label="Quitar"></th></tr></thead>
                   <tbody id="port-rules-tbody"></tbody>
                 </table>
+              </div>
+            </section>
+            <section data-settings-section="dns" class="hidden">
+              <h3>DNS autorizados</h3>
+              <div class="setting setting-wide" data-keywords="dominio nombres falso suplantacion phishing servidor nextdns">
+                <div class="setting-text"><strong>Servidores en los que confías</strong><span>El DNS traduce los nombres de las webs a direcciones; uno falso puede llevarte a una copia de tu banco. Si agregas al menos uno, la aplicación avisa cuando responde otro o cuando el tuyo cambia de tarjeta de red. No bloquea nada y necesita la medición de tráfico.</span></div>
+                <form id="dns-form" class="port-rule-form">
+                  <input id="dns-ip" class="set-input" type="text" required placeholder="192.0.2.1" aria-label="Dirección IP del servidor DNS" />
+                  <button type="submit" class="tb-btn tb-btn-primary">Agregar</button>
+                </form>
+                <table class="grid-table compact port-rules">
+                  <thead><tr><th>Servidor</th><th aria-label="Quitar"></th></tr></thead>
+                  <tbody id="dns-trusted-tbody"></tbody>
+                </table>
+              </div>
+              <div class="setting setting-wide" data-keywords="detectados autorizar">
+                <div class="setting-text"><strong>Vistos en tu red</strong><span>Los que han respondido hace poco. Autoriza solo los que reconozcas: normalmente tu router o el que configuraste. El DNS cifrado no aparece aquí.</span></div>
+                <table class="grid-table compact port-rules">
+                  <thead><tr><th>Servidor</th><th>Dónde está</th><th>Equipos que lo usan</th><th aria-label="Autorizar"></th></tr></thead>
+                  <tbody id="dns-seen-tbody"></tbody>
+                </table>
+                <div><button id="btn-dns-refresh" type="button" class="tb-btn">Actualizar lista</button></div>
               </div>
             </section>
             <section data-settings-section="notify" class="hidden">

@@ -274,10 +274,10 @@ class LanMonitorSessionManager:
         self.settings.update(clean)
         if any(key.startswith("notify_") for key in clean):
             self.notifier.config_changed()
-        if "port_watch" in clean or "port_rules" in clean:
+        if clean.keys() & {"port_watch", "port_rules", "dns_servers"}:
             with self._lock:
                 if self._engine is not None:
-                    self._apply_port_policy(self._engine)
+                    self._apply_traffic_rules(self._engine)
         if "retention_days" in clean:
             with self._lock:
                 engine = self._engine
@@ -286,9 +286,15 @@ class LanMonitorSessionManager:
                 self._purge_if_due(engine.db)
         return self.get_settings()
 
-    def _apply_port_policy(self, engine: LanMonitorEngine) -> None:
+    def _apply_traffic_rules(self, engine: LanMonitorEngine) -> None:
         stored = self.settings.load()
         engine.analyzer.set_port_policy(stored["port_rules"], stored["port_watch"])
+        engine.analyzer.set_trusted_dns(stored["dns_servers"])
+
+    def dns_servers(self) -> list[dict[str, Any]]:
+        with self._lock:
+            engine = self._engine
+        return engine.analyzer.dns_servers() if engine is not None else []
 
     def clear_history(self) -> int:
         with self._lock:
@@ -373,7 +379,7 @@ class LanMonitorSessionManager:
         engine, mode = self.engine_factory(self.config, key, bus)
         self._event_bus = bus
         self._engine = engine
-        self._apply_port_policy(engine)
+        self._apply_traffic_rules(engine)
         self._capture_mode = mode
         self._db_key = key
         self._last_error = None
@@ -1190,6 +1196,11 @@ def create_app(
         except NotifyError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"ok": True}
+
+    @app.get("/api/dns")
+    def api_dns_servers():
+        """DNS que han respondido en la red, para elegir los autorizados en Ajustes."""
+        return manager.dns_servers()
 
     @app.get("/api/ports")
     def api_ports():

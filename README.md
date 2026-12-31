@@ -77,6 +77,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
   - **Dispositivos:** columnas visibles, orden inicial y puertos que revisa «Analizar».
   - **Alertas:** cuáles se muestran y aviso cuando aparece un equipo nuevo.
   - **Puertos permitidos:** tabla de puertos por sentido (hacia Internet, desde Internet o dentro de la red). Avisa cuando un equipo usa uno que no está en la tabla. Viene apagada y no bloquea nada.
+  - **DNS autorizados:** indica en qué servidores DNS confías. Avisa si responde otro equipo, si un dispositivo usa otro DNS de Internet o si el tuyo responde desde otra tarjeta de red. Apagado hasta que agregues uno.
   - **Correo y chat:** envía los avisos por correo o a un webhook (Discord, Slack u otro). Viene apagado. Las claves se guardan en el llavero del sistema, y las IP solo se incluyen si lo activas.
   - **Datos:** cuánto historial conservar, borrarlo, y exportar o importar los ajustes.
 - "Ampliar" abre el histórico de descarga y subida en grande.
@@ -87,6 +88,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
 - No todos los equipos anuncian su nombre o modelo.
 - Con MAC aleatoria, habitual en celulares, no se puede saber el fabricante real.
 - Sin permiso de captura (modo limitado) no hay datos de tráfico; actívalo desde el aviso superior.
+- El aviso de DNS solo ve las respuestas que llegan a este equipo: en una red con switch o Wi-Fi son casi siempre las suyas. No ve el DNS cifrado ni IPv6.
 - La tabla de puertos permitidos no revisa IPv6, y no detecta un programa malicioso que use un puerto permitido, como el 443.
 - Analiza solo redes propias o en las que tengas autorización.
 

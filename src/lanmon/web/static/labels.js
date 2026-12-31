@@ -41,6 +41,7 @@
 
   const ALERTS = new Map([
     ["arp_spoofing", "Posible suplantación de equipo"],
+    ["rogue_dns", "DNS no autorizado"],
     ["broadcast_storm", "Exceso de mensajes de difusión"],
     ["port_scan", "Escaneo de red"],
     ["beaconing", "Conexiones periódicas"],

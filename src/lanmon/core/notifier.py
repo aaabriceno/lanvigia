@@ -28,6 +28,7 @@ SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
 _TITLES = {
     "arp_spoofing": "Posible suplantación de equipo",
+    "rogue_dns": "DNS no autorizado",
     "broadcast_storm": "Exceso de mensajes de difusión",
     "port_scan": "Escaneo de red",
     "beaconing": "Conexiones periódicas",

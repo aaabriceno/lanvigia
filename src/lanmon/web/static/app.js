@@ -1454,6 +1454,28 @@
     return btn;
   }
 
+  function dnsAlertAction(metrics) {
+    const servers = metrics.servers || [];
+    const trusted = settings.current().dns_servers;
+    // Si el autorizado cambió de tarjeta de red, no hay nada que autorizar.
+    const canAllow = metrics.kind !== "mac" && servers.length === 1;
+    if (metrics.kind !== "mac" && servers.length && servers.every((ip) => trusted.includes(ip))) {
+      return el("span", "muted", "Ahora está autorizado");
+    }
+    const btn = el("button", "tb-btn", canAllow ? "Autorizar este DNS" : "Ver DNS autorizados");
+    btn.type = "button";
+    btn.addEventListener("click", async () => {
+      if (!canAllow) {
+        settings.open("dns");
+        return;
+      }
+      btn.disabled = true;
+      await settings.allowDns(servers[0]);
+      renderAlertsAndSecurity();
+    });
+    return btn;
+  }
+
   function renderAlertsAndSecurity() {
     const alertsBox = $("alerts-list");
     clearEl(alertsBox);
@@ -1481,7 +1503,8 @@
         const dev = (state.dashboard?.devices || []).find((d) => d.ip === a.source_ip);
         const span = labels.alertSpan(a);
         const isPortAlert = a.alert_type === "port_policy" && settings.current();
-        if (dev || span || isPortAlert) {
+        const isDnsAlert = a.alert_type === "rogue_dns" && settings.current();
+        if (dev || span || isPortAlert || isDnsAlert) {
           const foot = el("div", "alert-row-foot");
           foot.appendChild(el("span", "muted", span));
           if (dev) {
@@ -1491,6 +1514,7 @@
             foot.appendChild(btn);
           }
           if (isPortAlert) foot.appendChild(portAlertAction(a.metrics || {}));
+          if (isDnsAlert) foot.appendChild(dnsAlertAction(a.metrics || {}));
           card.appendChild(foot);
         }
         alertsBox.appendChild(card);

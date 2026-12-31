@@ -235,6 +235,87 @@
     }
   }
 
+  const dnsCell = (text, className = "") => {
+    const td = document.createElement("td");
+    td.textContent = text;
+    td.className = className;
+    return td;
+  };
+
+  function dnsRow(cells, label, ip, onClick) {
+    const tr = document.createElement("tr");
+    const action = dnsCell("");
+    if (label) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tb-btn";
+      btn.textContent = label;
+      btn.setAttribute("aria-label", `${label} ${ip}`);
+      btn.addEventListener("click", onClick);
+      action.appendChild(btn);
+    }
+    tr.append(...cells, action);
+    return tr;
+  }
+
+  function dnsEmptyRow(text, columns) {
+    const tr = document.createElement("tr");
+    const td = dnsCell(text, "muted");
+    td.colSpan = columns;
+    tr.appendChild(td);
+    return tr;
+  }
+
+  let seenDns = [];
+  function fillDns() {
+    const trusted = settings.dns_servers;
+    const trustedRows = trusted.map((ip) =>
+      dnsRow([dnsCell(ip, "mono")], "Quitar", ip, () =>
+        save(() => ({ dns_servers: settings.dns_servers.filter((other) => other !== ip) }))
+      )
+    );
+    $("dns-trusted-tbody").replaceChildren(
+      ...(trustedRows.length ? trustedRows : [dnsEmptyRow("Ninguno: los avisos de DNS están apagados.", 2)])
+    );
+    const seenRows = seenDns.map((s) => {
+      const known = trusted.includes(s.ip);
+      const cells = [
+        dnsCell(s.ip, "mono"),
+        dnsCell(s.is_local ? "En tu red" : "Internet"),
+        dnsCell(String(s.clients)),
+      ];
+      const row = dnsRow(cells, known ? "" : "Autorizar", s.ip, () => addDns(s.ip));
+      if (known) row.lastChild.textContent = "Autorizado";
+      return row;
+    });
+    $("dns-seen-tbody").replaceChildren(
+      ...(seenRows.length ? seenRows : [dnsEmptyRow("Todavía no se vio ninguna respuesta DNS sin cifrar.", 4)])
+    );
+  }
+
+  const addDns = (ip) => save(() => ({ dns_servers: [...settings.dns_servers, ip] }), "DNS autorizado.");
+
+  async function refreshDns() {
+    try {
+      seenDns = await deps.apiFetch("/api/dns");
+    } catch (err) {
+      console.warn("No se pudieron leer los DNS vistos:", err.message);
+      return;
+    }
+    fillDns();
+  }
+
+  // Desde una alerta: agrega el servidor a los autorizados.
+  async function allowDns(ip) {
+    try {
+      settings = await send("/api/settings", () => ({ dns_servers: [...settings.dns_servers, ip] }));
+      fillIfIdle();
+      toast(`DNS ${ip} autorizado. No volverá a avisar.`);
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
   async function refreshNotify() {
     let status;
     try {
@@ -345,6 +426,7 @@
     checkboxes("set-columns").forEach((c) => (c.checked = settings.columns.includes(c.value)));
     checkboxes("set-port-watch").forEach((c) => (c.checked = settings.port_watch.includes(c.value)));
     fillPortRules();
+    fillDns();
     fillNotify();
     checkboxes("set-alerts").forEach((c) => (c.checked = !settings.muted_alerts.includes(c.value)));
   }
@@ -387,6 +469,7 @@
     $("mail-password").value = "";
     $("hook-url").value = "";
     fill();
+    refreshDns();
     refreshNotify();
     const status = deps.getStatus() || {};
     $("about-version").textContent = status.version || "—";
@@ -573,6 +656,11 @@
         $("rule-note").value = "";
       }
     });
+    $("dns-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      if (await addDns($("dns-ip").value.trim())) $("dns-ip").value = "";
+    });
+    $("btn-dns-refresh").addEventListener("click", refreshDns);
     bindNotify();
     $("set-notify").addEventListener("change", (ev) => save({ notify_new_device: ev.target.checked }));
 
@@ -634,7 +722,7 @@
     deps.onSortChange(settings.default_sort);
   }
 
-  const api = { parsePorts, togglePort, allowsPort, allowPort, findNewDevices, matchesQuery, init, open, setQuiet, toast, saveFile, current: () => settings };
+  const api = { parsePorts, togglePort, allowsPort, allowPort, allowDns, findNewDevices, matchesQuery, init, open, setQuiet, toast, saveFile, current: () => settings };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.LanmonSettings = api;
 })();
