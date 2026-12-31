@@ -7,6 +7,7 @@ import time
 import pytest
 from scapy.layers.dns import DNS, DNSQR, DNSRR
 
+from lanmon.frames import build_ptr_query
 from lanmon.discovery import identity
 from lanmon.discovery.identity import (
     DeviceIdentity,
@@ -158,3 +159,14 @@ def test_slow_device_cannot_hold_the_identification(monkeypatch):
     start = time.monotonic()
     assert identity._fetch_description(_http_server(drip), 0.5) == b""
     assert time.monotonic() - start < 1.5
+
+
+def test_mdns_query_matches_scapy():
+    expected = bytes(DNS(id=0x4C4D, rd=0, qd=DNSQR(qname=REVERSE, qtype="PTR")))
+    assert build_ptr_query(0x4C4D, REVERSE.rstrip(".")) == expected
+
+
+def test_mdns_reply_with_pointer_loop_is_discarded():
+    header = struct.pack("!6H", 1, 0x8400, 0, 1, 0, 0)
+    record = b"\xc0\x0c" + struct.pack("!HHIH", 12, 1, 0, 2) + b"\xc0\x0c"
+    assert parse_mdns_ptr(header + record) is None

@@ -9,6 +9,7 @@ SRC = ROOT / "src"
 
 datas = [
     (str(SRC / "lanmon" / "storage" / "schema.sql"), "lanmon/storage"),
+    (str(SRC / "lanmon" / "discovery" / "vendors.tsv.gz"), "lanmon/discovery"),
     (str(SRC / "lanmon" / "web" / "static"), "lanmon/web/static"),
 ]
 binaries = []
@@ -29,9 +30,9 @@ hiddenimports = [
     "keyring.backends",
 ]
 
-cli_parts = {"datas": [datas[0]], "binaries": [], "hiddenimports": ["keyring.backends"]}
+cli_parts = {"datas": datas[:2], "binaries": [], "hiddenimports": ["keyring.backends"]}
 
-for pkg in ("scapy", "sqlcipher3", "webview", "keyring"):
+for pkg in ("sqlcipher3", "webview", "keyring"):
     try:
         d, b, h = collect_all(pkg)
         datas += d
@@ -91,7 +92,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=["scapy"],  # solo para las pruebas: su licencia no permite distribuirla con PyQt6
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -118,7 +119,7 @@ exe = EXE(
 cli = Analysis(
     [str(SRC / "lanmon" / "main.py")],
     pathex=[str(SRC)],
-    excludes=["PyQt6", "qtpy", "webview", "fastapi", "uvicorn", "tkinter", "matplotlib", "IPython"],
+    excludes=["scapy", "PyQt6", "qtpy", "webview", "fastapi", "uvicorn", "tkinter", "matplotlib", "IPython"],
     noarchive=False,
     **cli_parts,
 )

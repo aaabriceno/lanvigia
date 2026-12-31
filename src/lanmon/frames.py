@@ -1,10 +1,10 @@
-"""Lectura rápida de tramas Ethernet.
+"""Lectura y creación de las tramas Ethernet y mensajes DNS que usa el monitor.
 
-Scapy tarda unos 100 µs por paquete, demasiado para una red con actividad. Aquí se leen
-solo los campos que usa el monitor. Todos los datos son ajenos: se comprueba cada longitud.
+Se leen solo los campos necesarios, para seguir el ritmo de una red con actividad. Todos los
+datos recibidos son ajenos: se comprueba cada longitud.
 """
 import struct
-from socket import AF_INET6, inet_ntoa, inet_ntop
+from socket import AF_INET6, inet_aton, inet_ntoa, inet_ntop
 from typing import NamedTuple, Optional, Union
 
 ETH_ARP = 0x0806
@@ -58,6 +58,16 @@ def _parse_arp(frame: bytes, offset: int) -> Optional[ArpFrame]:
     if (hardware, protocol, hw_len, ip_len) != (1, _ETH_IPV4, 6, 4):
         return None
     return ArpFrame(op == 1, mac.hex(":"), inet_ntoa(sender), inet_ntoa(target))
+
+
+def build_arp_request(mac: str, ip: str, target_ip: str) -> bytes:
+    """Trama que pregunta a toda la red quién tiene `target_ip`."""
+    sender = bytes.fromhex(mac.replace(":", ""))
+    return b"".join((
+        b"\xff" * 6, sender, struct.pack("!H", ETH_ARP),
+        struct.pack("!HHBBH", 1, _ETH_IPV4, 6, 4, 1),
+        sender, inet_aton(ip), bytes(6), inet_aton(target_ip),
+    ))
 
 
 def _parse_ipv4(frame: bytes, offset: int) -> IpFrame:
@@ -137,3 +147,51 @@ def parse_dns_answer(payload: bytes) -> Optional[tuple[str, list[str]]]:
     except (IndexError, struct.error):
         pass  # incompleta: vale lo leído hasta aquí
     return question[0], ips
+
+
+def read_dns_name(payload: bytes, offset: int) -> bytes:
+    """Nombre que empieza en `offset`, siguiendo los punteros. ValueError si no es válido."""
+    labels: list[bytes] = []
+    for _ in range(128):  # un puntero que se apunta a sí mismo no puede colgarnos
+        if offset >= len(payload):
+            break
+        size = payload[offset]
+        if size == 0:
+            return b".".join(labels)
+        if size >= 0xC0:
+            offset = int.from_bytes(payload[offset:offset + 2], "big") & 0x3FFF
+            continue
+        label = payload[offset + 1:offset + 1 + size]
+        if size > 63 or len(label) < size:
+            break
+        labels.append(label)
+        offset += 1 + size
+    raise ValueError("nombre DNS no válido")
+
+
+def build_ptr_query(query_id: int, name: str) -> bytes:
+    """Consulta DNS de tipo PTR: qué nombre tiene una dirección."""
+    encoded = b"".join(bytes([len(label)]) + label.encode("ascii") for label in name.split("."))
+    return struct.pack("!6H", query_id, 0, 1, 0, 0, 0) + encoded + b"\x00" + struct.pack("!HH", 12, 1)
+
+
+def parse_ptr_answers(payload: bytes) -> list[tuple[bytes, bytes]]:
+    """Pares (dirección inversa, nombre) de una respuesta. ValueError si está dañada."""
+    if len(payload) < 12 or not payload[2] & 0x80:
+        return []
+    questions, answers = struct.unpack_from("!HH", payload, 4)
+    found: list[tuple[bytes, bytes]] = []
+    try:
+        offset = 12
+        for _ in range(min(questions, 32)):
+            offset = _skip_dns_name(payload, offset) + 4
+        for _ in range(min(answers, 32)):
+            name_at, offset = offset, _skip_dns_name(payload, offset)
+            kind, _, _, size = struct.unpack_from("!HHIH", payload, offset)
+            offset += 10
+            if kind == 12:
+                found.append((read_dns_name(payload, name_at), read_dns_name(payload, offset)))
+            offset += size
+    except (IndexError, struct.error) as exc:
+        raise ValueError("respuesta DNS incompleta") from exc
+    return found

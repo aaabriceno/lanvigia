@@ -96,8 +96,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
 
 ## Stack
 
-- **Python 3** — soporte cross-platform maduro para captura de paquetes sin reinventar sockets raw por sistema operativo.
-- `scapy` — ARP scan y sniffing de paquetes.
+- **Python 3** — la lectura de paquetes y el escaneo ARP son código propio: socket del sistema en Linux y Npcap en Windows.
 - `psutil` — enumeración de interfaces de red.
 - `sqlcipher3` — persistencia local cifrada (SQLite + cifrado en reposo).
 - `fastapi` + `pywebview` — servidor local y ventana de escritorio.
@@ -134,6 +133,12 @@ gh attestation verify LanVigia-linux-amd64.deb --repo aaabriceno/lanvigia
 Las copias modificadas por otras personas no tendrán esa firma.
 
 Los `.exe` todavía no llevan certificado de Windows, así que SmartScreen puede mostrar «Windows protegió su PC». Comprueba primero el archivo como se indica arriba; en Windows, la suma se obtiene con `Get-FileHash LanVigia-windows-setup.exe`.
+
+## Licencia
+
+El código de LanVigía es [MIT](LICENSE). Los paquetes de Linux incluyen PyQt6, que es GPL versión 3, así que esos paquetes se distribuyen en conjunto bajo la GPL versión 3. Cada descarga trae `LICENCIAS.txt` con los componentes que usa.
+
+La lista de fabricantes sale del registro público del IEEE y se actualiza con `python packaging/update_vendors.py`.
 
 ## Uso responsable
 

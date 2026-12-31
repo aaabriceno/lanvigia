@@ -115,7 +115,6 @@ QUERY = Ether(src=MAC_B, dst=MAC_A) / IP(src=ROGUE, dst=PC) / UDP(sport=53, dpor
 TCP_BASE = Ether(src=MAC_B, dst=MAC_A) / IP(src=ROGUE, dst=PC)
 
 
-@pytest.mark.parametrize("fast", [True, False])
 @pytest.mark.parametrize(
     "packet, expected",
     [
@@ -128,13 +127,10 @@ TCP_BASE = Ether(src=MAC_B, dst=MAC_A) / IP(src=ROGUE, dst=PC)
         (reply(src=ROUTER), 0),
     ],
 )
-def test_captured_packets(packet, expected, fast):
+def test_captured_packets(packet, expected):
     analyzer = make()
     sniffer = Sniffer(analyzer=analyzer)
     raw = bytes(packet)
-    if fast:
-        sniffer._process_frame(raw)
-    else:
-        sniffer._process_packet(Ether(raw))
+    sniffer._process_frame(raw)
     found = [a for a in analyzer.get_recent_alerts() if a.alert_type == "rogue_dns"]
     assert len(found) == expected

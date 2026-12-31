@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import licenses
+
 
 def _build_linux_capture_helper(root: Path, dist_dir: Path) -> bool:
     c_src = root / "src" / "lanmon" / "native" / "lanmon_cap.c"
@@ -59,6 +61,7 @@ def main() -> int:
     print("Ejecutando:", " ".join(cmd), flush=True)
     result = subprocess.run(cmd, cwd=str(root), check=False)
     if result.returncode == 0:
+        (dist_dir / "LICENCIAS.txt").write_text(licenses.build(root), encoding="utf-8")
         print(f"\nCompilación completada en: {dist_dir}", flush=True)
         if sys.platform.startswith("linux"):
             bin_path = dist_dir / "lanmon-desktop.bin"

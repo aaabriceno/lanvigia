@@ -9,11 +9,8 @@ from functools import lru_cache
 from typing import Any, Optional
 
 from lanmon.core.event_bus import EventBus
-from lanmon.security.audit_log import AuditLogger
-from lanmon.traffic.analyzer import TrafficAnalyzer
-from lanmon.traffic.dns_monitor import DNS_PORT, is_dns_response
-from lanmon.traffic.scan_detector import is_local_ip
-from lanmon.traffic.frames import (
+from lanmon.discovery.profiler import discover_local_subnets
+from lanmon.frames import (
     PROTO_ICMP,
     PROTO_TCP,
     PROTO_UDP,
@@ -22,16 +19,11 @@ from lanmon.traffic.frames import (
     parse_dns_question,
     parse_frame,
 )
-
-try:
-    from scapy.all import sniff as scapy_sniff
-    from scapy.layers.dns import DNS, DNSQR
-    from scapy.layers.inet import ICMP, IP, TCP, UDP
-    from scapy.layers.l2 import ARP, Ether
-except ImportError:  # pragma: no cover
-    scapy_sniff = None
-    DNS = DNSQR = ICMP = IP = TCP = UDP = ARP = Ether = None
-
+from lanmon.link import open_link
+from lanmon.security.audit_log import AuditLogger
+from lanmon.traffic.analyzer import TrafficAnalyzer
+from lanmon.traffic.dns_monitor import DNS_PORT, is_dns_response
+from lanmon.traffic.scan_detector import is_local_ip
 
 MAX_DNS_ANSWERS = 5000  # por ciclo
 
@@ -176,19 +168,6 @@ def _sent_by_client(proto: int, src_port: Optional[int], dst_port: Optional[int]
     return src_port >= dst_port
 
 
-def _read_l4(packet: Any) -> tuple[int, Optional[int], Optional[int], int]:
-    """Lee (protocolo, puerto origen, puerto destino, flags TCP) de un paquete de Scapy."""
-    if TCP is not None and packet.haslayer(TCP):
-        tcp = packet[TCP]
-        return PROTO_TCP, int(tcp.sport), int(tcp.dport), int(tcp.flags)
-    if UDP is not None and packet.haslayer(UDP):
-        udp = packet[UDP]
-        return PROTO_UDP, int(udp.sport), int(udp.dport), 0
-    if ICMP is not None and packet.haslayer(ICMP):
-        return PROTO_ICMP, None, None, 0
-    return -1, None, None, 0
-
-
 class Sniffer:
     """Capturador pasivo de paquetes con DPI ligero y análisis de patrones."""
 
@@ -249,90 +228,8 @@ class Sniffer:
         self._malformed[reason] = (now, 0)
         self._audit_logger.log("malformed_packet_discarded", reason=reason, skipped=skipped)
 
-    def _process_packet(self, packet: Any) -> None:
-        """Callback por cada paquete capturado. Protegido contra paquetes malformados."""
-        now = time.time()
-
-        # 1. Inspección opcional de capa ARP (spoofing / conflictos)
-        try:
-            if ARP is not None and packet.haslayer(ARP):
-                arp_layer = packet[ARP]
-                psrc = getattr(arp_layer, "psrc", None)
-                hwsrc = getattr(arp_layer, "hwsrc", None)
-                if psrc and hwsrc:
-                    is_request = int(arp_layer.op) == 1
-                    self._record_arp(
-                        ArpFrame(is_request, str(hwsrc), str(psrc), str(arp_layer.pdst)), now
-                    )
-                if IP is None or not packet.haslayer(IP):
-                    return
-        except (IndexError, AttributeError, TypeError, ValueError) as exc:
-            self._log_malformed(f"arp_parse_error: {exc}")
-            return
-
-        # 2. Capa IP obligatoria para métricas de tráfico
-        try:
-            if IP is None or not packet.haslayer(IP):
-                self._log_malformed("missing_ip_layer")
-                return
-            ip_layer = packet[IP]
-            src_ip = str(ip_layer.src)
-            dst_ip = str(ip_layer.dst)
-            ipaddress.ip_address(src_ip)
-            ipaddress.ip_address(dst_ip)
-            raw_len = ip_layer.len if getattr(ip_layer, "len", None) is not None else len(packet)
-            pkt_len = int(raw_len)
-            if pkt_len < 0:
-                raise ValueError("negative packet length")
-            ttl = int(ip_layer.ttl) if getattr(ip_layer, "ttl", None) is not None else None
-        except (IndexError, AttributeError, TypeError, ValueError) as exc:
-            self._log_malformed(f"ip_parse_error: {exc}")
-            return
-
-        # 3. Capa L4 / Protocolo y detección de intento de conexión
-        try:
-            proto, src_port, dst_port, tcp_flags = _read_l4(packet)
-        except (IndexError, AttributeError, TypeError, ValueError) as exc:
-            self._log_malformed(f"l4_parse_error: {exc}")
-            proto, src_port, dst_port, tcp_flags = -1, None, None, 0
-
-        # 4. Capa L2 destino (para detectar broadcast)
-        dst_mac: Optional[str] = None
-        try:
-            if Ether is not None and packet.haslayer(Ether):
-                dst_mac = str(packet[Ether].dst)
-        except (IndexError, AttributeError, TypeError):
-            dst_mac = None
-
-        # 5. Extracción segura de consultas DNS (para análisis de dominios)
-        dns_domain: Optional[str] = None
-        dns_qtype: Optional[str] = None
-        try:
-            if DNS is not None and DNSQR is not None and packet.haslayer(DNS):
-                dns_layer = packet[DNS]
-                if getattr(dns_layer, "qr", 1) == 0 and dns_layer.haslayer(DNSQR):
-                    qname = dns_layer[DNSQR].qname
-                    if isinstance(qname, bytes):
-                        dns_domain = qname.decode("utf-8", errors="ignore").rstrip(".")
-                    elif qname is not None:
-                        dns_domain = str(qname).rstrip(".")
-                    dns_qtype = str(getattr(dns_layer[DNSQR], "qtype", "A"))
-        except (IndexError, AttributeError, TypeError, ValueError) as exc:
-            self._log_malformed(f"dns_parse_error: {exc}")
-
-        dns = (dns_domain, dns_qtype or "") if dns_domain else None
-        self._record_ip(src_ip, dst_ip, dst_mac, pkt_len, ttl, proto, src_port, dst_port, tcp_flags, dns, now)
-        if src_port == DNS_PORT:
-            try:
-                payload = bytes(packet[UDP].payload) if proto == PROTO_UDP else b""
-                src_mac = str(packet[Ether].src) if packet.haslayer(Ether) else ""
-            except (IndexError, AttributeError, TypeError, ValueError) as exc:
-                self._log_malformed(f"dns_parse_error: {exc}")
-                return
-            self._check_dns_reply(src_ip, dst_ip, src_mac, proto, tcp_flags, payload, now)
-
     def _process_frame(self, frame: bytes) -> None:
-        """Igual que `_process_packet`, pero lee los bytes sin pasar por Scapy."""
+        """Lee una trama capturada. Nunca falla por su contenido."""
         now = time.time()
         try:
             parsed = parse_frame(frame)
@@ -572,17 +469,21 @@ class Sniffer:
         if self.helper_path and self.interface:
             self._run_helper_sniff()
             return
-        if scapy_sniff is None:  # pragma: no cover
-            return
         try:
-            sniff_kwargs: dict[str, Any] = {
-                "prn": self._process_packet,
-                "store": False,
-                "stop_filter": lambda _: self._stop_event.is_set(),
-            }
-            if self.interface:
-                sniff_kwargs["iface"] = self.interface
-            scapy_sniff(**sniff_kwargs)
+            interfaces = discover_local_subnets(include_virtual=bool(self.interface))
+            ip = next((i.ip for i in interfaces if self.interface in (None, i.name)), None)
+            link = open_link(self.interface, ip)
+            try:
+                while not self._stop_event.is_set():
+                    frame = link.read()
+                    if frame is None:
+                        continue
+                    try:
+                        self._process_frame(frame)
+                    except Exception as exc:
+                        self._log_malformed(str(exc))
+            finally:
+                link.close()
         except Exception as exc:
             if self._audit_logger is not None:
                 self._audit_logger.log("sniffer_error", error=str(exc), interface=self.interface)

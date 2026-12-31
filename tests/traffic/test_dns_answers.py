@@ -5,7 +5,7 @@ from scapy.layers.inet import IP, UDP
 from scapy.layers.l2 import Ether
 
 from lanmon.storage.db import Database
-from lanmon.traffic.frames import parse_dns_answer
+from lanmon.frames import parse_dns_answer
 from lanmon.traffic.sniffer import Sniffer
 
 BASE = Ether(src="aa:bb:cc:00:00:01", dst="aa:bb:cc:00:00:02") / IP(src="192.168.1.1", dst="192.168.1.20")
@@ -43,11 +43,10 @@ def test_damaged_answers_never_fail():
     assert parse_dns_answer(bytes(DNS(qd=DNSQR(qname="example.com")))) is None
 
 
-@pytest.mark.parametrize("fast", [True, False])
-def test_sniffer_and_database(fast):
+def test_sniffer_and_database():
     sniffer = Sniffer()
     raw = bytes(BASE / UDP(sport=53, dport=40000) / ANSWER)
-    sniffer._process_frame(raw) if fast else sniffer._process_packet(Ether(raw))
+    sniffer._process_frame(raw)
     answers = sniffer.get_dns_answers(reset=True)
     assert len(answers) == 3 and sniffer.get_dns_answers() == []
 

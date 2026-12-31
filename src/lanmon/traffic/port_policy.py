@@ -3,7 +3,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional
 
-from lanmon.traffic.frames import PROTO_TCP, PROTO_UDP
+from lanmon.frames import PROTO_TCP, PROTO_UDP
 from lanmon.traffic.scan_detector import is_local_ip
 
 DIRECTIONS = ("out", "in", "internal")  # hacia Internet, desde Internet, dentro de la red

@@ -119,7 +119,7 @@ def test_repeated_interrupt_signals_count_as_one():
 
 
 def test_interrupt_swallowed_by_the_scan_still_stops(monkeypatch):
-    """scapy captura KeyboardInterrupt durante el barrido; aun así hay que salir."""
+    """una biblioteca puede absorber KeyboardInterrupt durante el barrido; aun así hay que salir."""
     monkeypatch.setenv("LANMON_DB_KEY", "clave-de-prueba")
     stop = cli.StopSignal()
     factory = _fake_factory([])

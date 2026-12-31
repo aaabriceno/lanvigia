@@ -8,7 +8,7 @@ from typing import Any, Literal, Optional
 from lanmon.core.event_bus import EventBus
 from lanmon.own_probes import OwnProbes
 from lanmon.traffic.dns_monitor import DnsFinding, DnsMonitor
-from lanmon.traffic.frames import PROTO_TCP
+from lanmon.frames import PROTO_TCP
 from lanmon.traffic.port_policy import PortMonitor, PortPolicy, Violation
 from lanmon.traffic.scan_detector import ScanDetector, ScanEpisode, is_local_ip
 

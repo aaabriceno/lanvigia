@@ -13,14 +13,15 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Optional
 
-from scapy.all import ARP, Ether, conf, srp
-
 from lanmon.discovery.profiler import (
     DeviceProfiler,
+    NetworkInterfaceInfo,
     classify_device,
     discover_local_subnets,
-    is_randomized_mac,
 )
+from lanmon.discovery.vendors import find_vendor
+from lanmon.frames import ArpFrame, build_arp_request, parse_frame
+from lanmon.link import open_link
 from lanmon.own_probes import PROBES
 
 _MIN_PREFIX_LENGTH = 16
@@ -79,6 +80,17 @@ def _resolve_hostnames_parallel(
             socket.setdefaulttimeout(old_timeout)
 
 
+def _read_arp_reply(frame: bytes, network: ipaddress.IPv4Network) -> Optional[tuple[str, str]]:
+    """(IP, MAC) si la trama es una respuesta ARP de esa red."""
+    try:
+        parsed = parse_frame(frame)
+    except ValueError:
+        return None
+    if not isinstance(parsed, ArpFrame) or parsed.is_request:
+        return None
+    return (parsed.sender_ip, parsed.sender_mac) if ipaddress.ip_address(parsed.sender_ip) in network else None
+
+
 class Scanner(ABC):
     """Interfaz abstracta para escáneres de red (Capa 2 o Capa 3)."""
 
@@ -127,26 +139,42 @@ class ArpScanner(Scanner):
             finally:
                 socket.setdefaulttimeout(old_timeout)
 
-    def _resolve_vendor(self, mac: str) -> Optional[str]:
-        """Resuelve el fabricante a partir del prefijo OUI de la MAC o detecta MAC privada."""
+    def _find_interface(self) -> Optional[NetworkInterfaceInfo]:
+        """La tarjeta indicada o, si no se indicó, la que está conectada a esta subred."""
+        interfaces = discover_local_subnets(include_virtual=True)
+        if self.iface:
+            return next((i for i in interfaces if i.name == self.iface), None)
+        network = ipaddress.ip_network(self.subnet)
+        return next((i for i in interfaces if ipaddress.ip_address(i.ip) in network), None)
+
+    def _scan_with_link(self) -> list[tuple[str, str]]:
+        """Barrido ARP enviando y leyendo las tramas desde este mismo proceso."""
+        info = self._find_interface()
+        if info is None or not info.mac:
+            return []
+        network = ipaddress.ip_network(self.subnet, strict=True)
+        replies: dict[str, str] = {}
+        link = open_link(info.name, info.ip)
         try:
-            vendor = conf.manufdb._get_manuf(mac)
-            if vendor and vendor != mac:
-                return vendor
-        except Exception:
-            pass
-        if is_randomized_mac(mac):
-            return "Private/Randomized MAC"
-        return None
+            prefix = build_arp_request(info.mac, info.ip, "0.0.0.0")[:-4]
+            for host_ip in network.hosts():
+                PROBES.note_arp(str(host_ip))
+                link.send(prefix + host_ip.packed)
+            deadline = time.monotonic() + self.timeout
+            while time.monotonic() < deadline:
+                frame = link.read()
+                reply = _read_arp_reply(frame, network) if frame else None
+                if reply is not None:
+                    replies[reply[0]] = reply[1]
+        finally:
+            link.close()
+        return list(replies.items())
 
     def _scan_with_helper(self) -> list[tuple[str, str]]:
         """Ejecuta el barrido ARP mediante el micro-worker aislado lanmon-cap."""
         if not self.helper_path or not self.iface:
             return []
-        iface_info = next(
-            (i for i in discover_local_subnets(include_virtual=True) if i.name == self.iface),
-            None,
-        )
+        iface_info = self._find_interface()
         if iface_info is None or not iface_info.mac:
             return []
 
@@ -162,10 +190,7 @@ class ArpScanner(Scanner):
             assert proc.stdin is not None and proc.stdout is not None
             try:
                 # Solo cambia la dirección buscada, los últimos 4 bytes: se arma una sola vez.
-                prefix = bytes(
-                    Ether(src=iface_info.mac, dst="ff:ff:ff:ff:ff:ff")
-                    / ARP(hwsrc=iface_info.mac, psrc=iface_info.ip, pdst="0.0.0.0")
-                )[:-4]
+                prefix = build_arp_request(iface_info.mac, iface_info.ip, "0.0.0.0")[:-4]
                 size = struct.pack("!I", len(prefix) + 4)
                 for host_ip in network.hosts():
                     PROBES.note_arp(str(host_ip))
@@ -193,17 +218,9 @@ class ArpScanner(Scanner):
                     raw_frame = proc.stdout.read(flen)
                     if len(raw_frame) < flen:
                         break
-                    if raw_frame[12:14] != b"\x08\x06":  # aquí solo interesan las respuestas ARP
-                        continue
-                    try:
-                        pkt = Ether(raw_frame)
-                        if pkt.haslayer(ARP):
-                            arp_layer = pkt[ARP]
-                            if int(arp_layer.op) == 2 and arp_layer.psrc and arp_layer.hwsrc:
-                                if ipaddress.ip_address(arp_layer.psrc) in network:
-                                    replies[arp_layer.psrc] = str(arp_layer.hwsrc).lower()
-                    except Exception:
-                        continue
+                    reply = _read_arp_reply(raw_frame, network)
+                    if reply is not None:
+                        replies[reply[0]] = reply[1]
 
             reader = threading.Thread(target=_reader_loop, daemon=True)
             reader.start()
@@ -227,27 +244,15 @@ class ArpScanner(Scanner):
         if self.helper_path and self.iface:
             raw_devices = self._scan_with_helper()
         else:
-            packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=self.subnet)
-            for host_ip in ipaddress.ip_network(self.subnet, strict=False):
-                PROBES.note_arp(str(host_ip))
-            srp_kwargs: dict = {"timeout": self.timeout, "verbose": False}
-            if self.iface:
-                srp_kwargs["iface"] = self.iface
-
             try:
-                answered, _ = srp(packet, **srp_kwargs)
+                raw_devices = self._scan_with_link()
             except PermissionError as e:
                 raise PermissionError(
                     "Permisos insuficientes para enviar tramas Ethernet/ARP. "
                     "Asigna CAP_NET_RAW o ejecuta con permisos adecuados."
                 ) from e
-            except Exception as e:
+            except OSError as e:
                 raise RuntimeError(f"Fallo durante el envío de paquetes ARP: {e}") from e
-
-            if not answered:
-                return []
-
-            raw_devices = [(resp.psrc, resp.hwsrc.lower()) for _, resp in answered]
 
         if not raw_devices:
             return []
@@ -257,7 +262,7 @@ class ArpScanner(Scanner):
 
         devices: list[Device] = []
         for (ip, mac), hostname in zip(raw_devices, hostnames):
-            vendor = self._resolve_vendor(mac)
+            vendor = find_vendor(mac)
             open_ports: tuple[int, ...] = ()
             device_type: Optional[str] = None
             os_guess: Optional[str] = None
@@ -477,21 +482,12 @@ class LocalHostScanner(Scanner):
                 continue
             if not iface.mac:
                 continue
-            vendor: Optional[str] = None
-            try:
-                resolved = conf.manufdb._get_manuf(iface.mac)
-                if resolved and resolved != iface.mac:
-                    vendor = resolved
-            except Exception:
-                vendor = None
-            if vendor is None and is_randomized_mac(iface.mac):
-                vendor = "Private/Randomized MAC"
             devices.append(
                 Device(
                     ip=iface.ip,
                     mac=iface.mac,
                     hostname=f"{hostname} (This Host)",
-                    vendor=vendor,
+                    vendor=find_vendor(iface.mac),
                     subnet=iface.subnet,
                     device_type="Monitor Host",
                     os_guess={"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux/Unix"),
@@ -577,15 +573,7 @@ class ArpCacheScanner(Scanner):
         hostnames = _resolve_hostnames_parallel(ips, self.max_workers)
         devices: list[Device] = []
         for (ip, mac), hostname in zip(raw_entries, hostnames):
-            vendor: Optional[str] = None
-            try:
-                resolved = conf.manufdb._get_manuf(mac)
-                if resolved and resolved != mac:
-                    vendor = resolved
-            except Exception:
-                vendor = None
-            if vendor is None and is_randomized_mac(mac):
-                vendor = "Private/Randomized MAC"
+            vendor = find_vendor(mac)
 
             if self.profiler is not None:
                 open_ports, device_type, os_guess = self.profiler.profile(

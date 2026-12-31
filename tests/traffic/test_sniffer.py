@@ -7,12 +7,14 @@ from lanmon.security.audit_log import AuditLogger
 from lanmon.traffic.analyzer import TrafficAnalyzer
 from lanmon.traffic.sniffer import Sniffer
 
+ETHER = Ether(src="aa:bb:cc:00:00:01", dst="aa:bb:cc:00:00:02", type=0x0800)
 
-def test_process_packet_accumulates_directional_stats_and_protocols():
+
+def test_process_frame_accumulates_directional_stats_and_protocols():
     sniffer = Sniffer(interface="lo")
-    packet = IP(src="192.168.1.10", dst="192.168.1.1", len=100, ttl=64) / TCP(sport=54321, dport=443)
+    packet = IP(src="192.168.1.10", dst="192.168.1.1", ttl=64) / TCP(sport=54321, dport=443) / (b"x" * 60)
 
-    sniffer._process_packet(packet)
+    sniffer._process_frame(bytes(ETHER / packet))
 
     stats = sniffer.get_stats()
     assert stats["192.168.1.10"].packet_count == 1
@@ -31,8 +33,7 @@ def test_malformed_packet_does_not_crash_and_logs_audit(tmp_path):
     audit = AuditLogger(str(audit_path))
     sniffer = Sniffer(interface="lo", audit_logger=audit)
 
-    packet = Ether()  # sin capa IP
-    sniffer._process_packet(packet)
+    sniffer._process_frame(bytes(ETHER)[:14] + b"\x45")  # cabecera IP cortada
 
     assert sniffer.get_stats() == {}
     lines = audit_path.read_text().strip().splitlines()
@@ -43,12 +44,12 @@ def test_malformed_packet_does_not_crash_and_logs_audit(tmp_path):
 def test_dns_query_extraction_and_reset():
     sniffer = Sniffer(interface="lo", monitored_subnets=["192.168.1.0/24"])
     pkt = (
-        IP(src="192.168.1.20", dst="8.8.8.8", len=72)
+        IP(src="192.168.1.20", dst="8.8.8.8")
         / UDP(sport=44444, dport=53)
         / DNS(rd=1, qd=DNSQR(qname="api.github.com"))
     )
 
-    sniffer._process_packet(pkt)
+    sniffer._process_frame(bytes(ETHER / pkt))
 
     stats = sniffer.get_stats(reset=True)
     assert "192.168.1.20" in stats
@@ -66,8 +67,8 @@ def test_arp_packet_forwarded_to_analyzer():
     analyzer = TrafficAnalyzer()
     sniffer = Sniffer(interface="lo", analyzer=analyzer)
 
-    sniffer._process_packet(Ether() / ARP(psrc="192.168.1.1", hwsrc="00:11:22:33:44:55"))
-    sniffer._process_packet(Ether() / ARP(psrc="192.168.1.1", hwsrc="aa:bb:cc:dd:ee:ff"))
+    sniffer._process_frame(bytes(Ether(src="aa:bb:cc:00:00:01", dst="ff:ff:ff:ff:ff:ff") / ARP(psrc="192.168.1.1", hwsrc="00:11:22:33:44:55")))
+    sniffer._process_frame(bytes(Ether(src="aa:bb:cc:00:00:01", dst="ff:ff:ff:ff:ff:ff") / ARP(psrc="192.168.1.1", hwsrc="aa:bb:cc:dd:ee:ff")))
 
     alerts = analyzer.get_recent_alerts()
     assert len(alerts) == 1
@@ -81,20 +82,14 @@ def test_return_traffic_does_not_trigger_false_port_scan():
 
     # Respuestas del router (SYN+ACK, ACK, RST) hacia 20 puertos efímeros locales
     for eph in range(40000, 40020):
-        sniffer._process_packet(
-            IP(src="192.168.1.1", dst="192.168.1.201") / TCP(sport=443, dport=eph, flags="SA")
-        )
-        sniffer._process_packet(
-            IP(src="192.168.1.1", dst="192.168.1.201") / UDP(sport=53, dport=eph)
-        )
+        sniffer._process_frame(bytes(ETHER / IP(src="192.168.1.1", dst="192.168.1.201") / TCP(sport=443, dport=eph, flags="SA")))
+        sniffer._process_frame(bytes(ETHER / IP(src="192.168.1.1", dst="192.168.1.201") / UDP(sport=53, dport=eph)))
 
     assert analyzer.get_recent_alerts() == []
 
     # En cambio, paquetes TCP SYN puros (sin ACK) sí detectan escaneo real
     for port in range(20, 35):
-        sniffer._process_packet(
-            IP(src="192.168.1.99", dst="192.168.1.201") / TCP(sport=55555, dport=port, flags="S")
-        )
+        sniffer._process_frame(bytes(ETHER / IP(src="192.168.1.99", dst="192.168.1.201") / TCP(sport=55555, dport=port, flags="S")))
 
     alerts = analyzer.get_recent_alerts()
     assert len(alerts) == 1
@@ -102,7 +97,7 @@ def test_return_traffic_does_not_trigger_false_port_scan():
     assert alerts[0].source_ip == "192.168.1.99"
 
 
-def test_fast_reader_extracts_dns_queries():
+def test_reader_extracts_dns_queries():
     sniffer = Sniffer(interface="lo")
     base = Ether(src="aa:bb:cc:00:00:01", dst="aa:bb:cc:00:00:02") / IP(src="192.168.1.20", dst="192.168.1.1")
     query = base / UDP(sport=44444, dport=53) / DNS(rd=1, qd=DNSQR(qname="api.example.com", qtype="AAAA"))

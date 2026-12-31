@@ -20,6 +20,14 @@ install -Dm 644 "$root/packaging/lanvigia.svg" "$stage/usr/share/icons/hicolor/s
 install -Dm 644 "$root/packaging/deb/io.github.aaabriceno.lanvigia.policy" \
   "$stage/usr/share/polkit-1/actions/io.github.aaabriceno.lanvigia.policy"
 install -Dm 644 "$root/LICENSE" "$stage/usr/share/doc/lanvigia/copyright"
+install -m 644 "$root/dist/LICENCIAS.txt" "$stage/usr/share/doc/lanvigia/LICENCIAS.txt"
+cat >> "$stage/usr/share/doc/lanvigia/copyright" <<'COPYRIGHT'
+
+---
+El texto anterior es la licencia del código de LanVigía. Este paquete incluye también PyQt6,
+con licencia GPL versión 3, y por eso en conjunto se distribuye bajo la GPL versión 3
+(/usr/share/common-licenses/GPL-3). El detalle de cada componente está en LICENCIAS.txt.
+COPYRIGHT
 install -m 755 "$root/packaging/deb/preinst" "$root/packaging/deb/postinst" "$stage/DEBIAN/"
 
 cat > "$stage/DEBIAN/control" <<CONTROL

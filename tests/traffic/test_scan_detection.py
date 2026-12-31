@@ -4,6 +4,7 @@ from scapy.layers.inet import IP, TCP, UDP
 from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import ARP, Dot1Q, Ether
 
+from lanmon.frames import parse_frame
 from lanmon.core.event_bus import EventBus
 from lanmon.own_probes import OwnProbes
 from lanmon.security.audit_log import AuditLogger
@@ -215,7 +216,7 @@ def test_malformed_frames_are_logged_without_flooding(tmp_path):
     assert len(path.read_text().splitlines()) == 1
 
 
-# --- El lector rápido coincide con Scapy -------------------------------------
+# --- El lector coincide con Scapy ---------------------------------------------
 
 @pytest.mark.parametrize("layers", [
     IP(src=PC, dst=TARGET, ttl=57) / TCP(sport=50000, dport=443, flags="S"),
@@ -227,13 +228,16 @@ def test_malformed_frames_are_logged_without_flooding(tmp_path):
     IP(src=PC, dst=TARGET, options=b"\x01\x01\x01\x01") / TCP(sport=1, dport=22),
 ])
 @pytest.mark.parametrize("tagged", [False, True])
-def test_fast_reader_matches_scapy(layers, tagged):
+def test_reader_matches_scapy(layers, tagged):
     base = Ether(src=PC_MAC, dst=PC_MAC)
     frame = bytes((base / Dot1Q(vlan=10) if tagged else base) / layers)
-    slow, fast = Sniffer(), Sniffer()
-    slow._process_packet(Ether(frame))
-    fast._process_frame(frame)
-    assert fast.get_stats() == slow.get_stats() != {}
+    expected = Ether(frame)
+    ip, ports = expected[IP], expected.getlayer(TCP) or expected.getlayer(UDP)
+    parsed = parse_frame(frame)
+    assert (parsed.src_ip, parsed.dst_ip, parsed.ttl, parsed.proto) == (ip.src, ip.dst, ip.ttl, ip.proto)
+    assert (parsed.length, parsed.dst_mac) == (ip.len, PC_MAC)
+    assert (parsed.src_port, parsed.dst_port) == ((ports.sport, ports.dport) if ports else (None, None))
+    assert parsed.tcp_flags == (int(ports.flags) if TCP in expected else 0)
 
 
 def test_last_probes_after_a_save_are_counted():

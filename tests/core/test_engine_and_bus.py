@@ -1,4 +1,5 @@
 from scapy.layers.inet import IP, TCP
+from scapy.layers.l2 import Ether
 
 from lanmon.cli.display import render
 from lanmon.core.engine import LanMonitorEngine
@@ -66,9 +67,10 @@ def test_engine_run_once_end_to_end(tmp_path):
 
     # Simular tráfico y escaneo de puertos antes de run_once
     for port in range(8000, 8006):
-        sniffer._process_packet(
-            IP(src="192.168.1.10", dst="192.168.1.1", len=120) / TCP(dport=port)
-        )
+        sniffer._process_frame(bytes(
+            Ether(src="aa:bb:cc:00:00:01", dst="aa:bb:cc:00:00:02")
+            / IP(src="192.168.1.10", dst="192.168.1.1") / TCP(dport=port) / (b"x" * 80)
+        ))
 
     snapshot = engine.run_once(now=2000.0)
 

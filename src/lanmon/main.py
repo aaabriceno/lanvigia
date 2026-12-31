@@ -272,7 +272,7 @@ def main(argv: Optional[list[str]] = None, stop: Optional[StopSignal] = None) ->
         while True:
             problems.clear()
             snapshot = engine.run_once()
-            if stop.requested:  # scapy absorbe Ctrl+C durante el escaneo
+            if stop.requested:  # por si algo absorbió Ctrl+C durante el escaneo
                 raise KeyboardInterrupt
             recent_events = (recent_events + snapshot.events)[-20:]
             output = render(

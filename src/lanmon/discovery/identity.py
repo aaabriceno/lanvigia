@@ -17,8 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 from urllib.parse import urlsplit
 
-from scapy.layers.dns import DNS, DNSQR
-
+from lanmon.frames import build_ptr_query, parse_ptr_answers
 from lanmon.own_probes import PROBES
 
 _MAX_TEXT = 120
@@ -55,15 +54,10 @@ def _clean_text(value: Optional[str]) -> Optional[str]:
 def parse_mdns_ptr(data: bytes) -> Optional[str]:
     """Extrae el nombre de una respuesta PTR inversa."""
     try:
-        packet = DNS(data)
-        if packet.qr != 1:
-            return None
-        for record in packet.an or []:
-            if record.type != 12 or not bytes(record.rrname).lower().endswith(b".in-addr.arpa."):
-                continue
-            name = bytes(record.rdata).decode("utf-8").rstrip(".")
-            return _clean_text(name.removesuffix(".local"))
-    except Exception:  # scapy puede lanzar errores muy distintos con bytes arbitrarios
+        for address, name in parse_ptr_answers(data):
+            if address.lower().endswith(b".in-addr.arpa"):
+                return _clean_text(name.decode("utf-8").removesuffix(".local"))
+    except ValueError:  # incluye los nombres que no son UTF-8
         return None
     return None
 
@@ -138,7 +132,7 @@ def _udp_query(ip: str, port: int, payload: bytes, timeout: float) -> Optional[b
 
 def _query_mdns(ip: str, timeout: float) -> Optional[str]:
     reverse = ".".join(reversed(ip.split("."))) + ".in-addr.arpa"
-    query = bytes(DNS(id=0x4C4D, rd=0, qd=DNSQR(qname=reverse, qtype="PTR")))
+    query = build_ptr_query(0x4C4D, reverse)
     data = _udp_query(ip, 5353, query, timeout)
     return parse_mdns_ptr(data) if data else None
 

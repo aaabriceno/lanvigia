@@ -54,7 +54,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p paquete/LanVigia
-          cp LICENSE README.md paquete/LanVigia/
+          cp LICENSE README.md dist/LICENCIAS.txt paquete/LanVigia/
           if [ "$RUNNER_OS" = Windows ]; then
             cp dist/lanmon-desktop.exe dist/lanmon.exe paquete/LanVigia/
             cd paquete && 7z a -bso0 LanVigia-windows-x86_64.zip LanVigia
