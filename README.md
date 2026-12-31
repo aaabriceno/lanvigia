@@ -88,6 +88,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
 - No todos los equipos anuncian su nombre o modelo.
 - Con MAC aleatoria, habitual en celulares, no se puede saber el fabricante real.
 - Sin permiso de captura (modo limitado) no hay datos de tráfico; actívalo desde el aviso superior.
+- La IP junto a cada sitio consultado sale de la respuesta del DNS; sin esa respuesta aparece «—».
 - El aviso de DNS solo ve las respuestas que llegan a este equipo: en una red con switch o Wi-Fi son casi siempre las suyas. No ve el DNS cifrado ni IPv6.
 - La tabla de puertos permitidos no revisa IPv6, y no detecta un programa malicioso que use un puerto permitido, como el 443.
 - Analiza solo redes propias o en las que tengas autorización.

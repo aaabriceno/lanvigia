@@ -48,3 +48,9 @@ test("pertenencia a una subred", () => {
   assert.ok(L.inSubnet("192.168.200.7", "192.168.0.0/16"));
   assert.ok(!L.inSubnet(null, "10.0.0.0/8"));
 });
+
+test("direcciones de un sitio", () => {
+  assert.equal(L.addressList([]), "—");
+  assert.equal(L.addressList(["192.0.2.10"]), "192.0.2.10");
+  assert.equal(L.addressList(["192.0.2.10", "192.0.2.11", "2001:db8::1"]), "192.0.2.10 y 2 más");
+});

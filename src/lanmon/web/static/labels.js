@@ -87,7 +87,7 @@
     services: "Puertos TCP abiertos y su servicio habitual. Para revisar más puertos, abre el dispositivo y pulsa Analizar.",
     registered: "Todos los equipos vistos alguna vez, conectados o no.",
     protocols: "Tipo de tráfico observado (capas 4 y 7 del modelo OSI).",
-    dns: "Nombres de sitios que los equipos preguntaron por DNS sin cifrar.",
+    dns: "Nombres de sitios que los equipos preguntaron por DNS sin cifrar, y la dirección IP que recibieron. Un sitio puede usar varias IP, y varios sitios pueden compartir una.",
     flows: "Conexiones del último ciclo, con sus puertos. El origen es quien la inició; el puerto del destino suele indicar el servicio.",
     external: "Direcciones fuera de tu red con las que se comunican tus equipos.",
     latency: "Tiempo que tarda el equipo en responder. Menos es mejor.",
@@ -102,6 +102,10 @@
 
   // "192.0.2.10:443"; sin puerto (por ejemplo, un ping) solo la dirección.
   const endpoint = (ip, port) => (port === null || port === undefined ? ip : `${ip}:${port}`);
+
+  // "192.0.2.10 y 2 más"; "—" si no se vio la respuesta.
+  const addressList = (ips) =>
+    ips.length > 1 ? `${ips[0]} y ${ips.length - 1} más` : ips[0] || "—";
 
   const SUBNET_STATUS = new Map([
     ["scanned", "Se escanea"],
@@ -198,6 +202,7 @@
     relativeTime,
     duration,
     alertSpan,
+    addressList,
     channelStatus,
     vendor,
     deviceName,

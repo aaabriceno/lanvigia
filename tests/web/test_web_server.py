@@ -59,6 +59,9 @@ class _FakeSniffer(Sniffer):
             )
         }
 
+    def get_dns_answers(self, reset: bool = False) -> list[dict]:
+        return [{"domain": "example.com", "ip": "192.0.2.80", "timestamp": 1.0}]
+
     def get_dns_queries(self, reset: bool = False) -> list[dict]:
         return [
             {
@@ -151,6 +154,7 @@ def test_web_unlock_state_config_export_and_websocket(tmp_path):
         assert state["devices"][0]["ip"] in {"192.168.1.1", "192.168.1.15"}
         assert len(state["topology"]["nodes"]) >= 2
         assert any(q["domain"] == "example.com" for q in state["dns_queries"])
+        assert state["dns_queries"][0]["ips"] == ["192.0.2.80"]
 
         # Configuración valida subredes L3
         bad_cfg = client.post("/api/config", json={"l3_subnets": ["10.0.0.0/8"]}, headers=headers)

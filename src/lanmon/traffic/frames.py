@@ -4,7 +4,7 @@ Scapy tarda unos 100 µs por paquete, demasiado para una red con actividad. Aqu�
 solo los campos que usa el monitor. Todos los datos son ajenos: se comprueba cada longitud.
 """
 import struct
-from socket import inet_ntoa
+from socket import AF_INET6, inet_ntoa, inet_ntop
 from typing import NamedTuple, Optional, Union
 
 ETH_ARP = 0x0806
@@ -102,3 +102,38 @@ def parse_dns_question(payload: bytes) -> Optional[tuple[str, str]]:
         labels.append(payload[offset:offset + size].decode("utf-8", errors="ignore"))
         offset += size
     return None
+
+
+def _skip_dns_name(payload: bytes, offset: int) -> int:
+    while True:
+        size = payload[offset]
+        if size >= 0xC0:  # puntero a un nombre anterior: siempre es lo último
+            return offset + 2
+        offset += 1 + size
+        if size == 0:
+            return offset
+
+
+def parse_dns_answer(payload: bytes) -> Optional[tuple[str, list[str]]]:
+    """Respuesta DNS: (dominio preguntado, direcciones que le corresponden)."""
+    if len(payload) < 12 or not payload[2] & 0x80 or payload[4:6] != b"\x00\x01":
+        return None
+    question = parse_dns_question(payload[:2] + b"\x00" + payload[3:])  # como si fuera la consulta
+    if question is None:
+        return None
+    ips: list[str] = []
+    try:
+        offset = _skip_dns_name(payload, 12) + 4
+        for _ in range(min(int.from_bytes(payload[6:8], "big"), 32)):
+            offset = _skip_dns_name(payload, offset)
+            kind, _, _, size = struct.unpack_from("!HHIH", payload, offset)
+            offset += 10
+            data = payload[offset:offset + size]
+            if kind == 1 and len(data) == 4:
+                ips.append(inet_ntoa(data))
+            elif kind == 28 and len(data) == 16:
+                ips.append(inet_ntop(AF_INET6, data))
+            offset += size
+    except (IndexError, struct.error):
+        pass  # incompleta: vale lo leído hasta aquí
+    return question[0], ips

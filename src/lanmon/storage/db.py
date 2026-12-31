@@ -500,6 +500,20 @@ class Database:
 
         self._run_with_retry(_op)
 
+    def save_dns_answers(self, answers: list[dict[str, Any]]) -> None:
+        """Guarda qué direcciones dio el DNS para cada dominio, sin repetir."""
+        def _op() -> None:
+            self._conn.executemany(
+                """
+                INSERT INTO dns_answers (domain, ip, timestamp) VALUES (:domain, :ip, :timestamp)
+                ON CONFLICT(domain, ip) DO UPDATE SET timestamp = excluded.timestamp
+                """,
+                answers,
+            )
+            self._conn.commit()
+
+        self._run_with_retry(_op)
+
     def get_top_domains(
         self,
         src_ip: Optional[str] = None,
@@ -507,7 +521,7 @@ class Database:
         limit: int = 20,
         include_reverse_dns: bool = False,
     ) -> list[dict[str, Any]]:
-        """Devuelve los dominios más consultados para análisis de patrones DNS."""
+        """Devuelve los dominios más consultados, con sus últimas direcciones (`ips`)."""
         clauses: list[str] = []
         params: list[Any] = []
         if src_ip is not None:
@@ -535,7 +549,15 @@ class Database:
                 """,
                 tuple(params),
             ).fetchall()
-            return [dict(row) for row in rows]
+            domains = [dict(row) for row in rows]
+            for item in domains:
+                # Las IPv4 primero: son las que aparecen en las conversaciones.
+                found = self._conn.execute(
+                    "SELECT ip FROM dns_answers WHERE domain = ? ORDER BY ip LIKE '%:%', timestamp DESC, ip LIMIT 10",
+                    (item["domain"].lower(),),
+                ).fetchall()
+                item["ips"] = [row["ip"] for row in found]
+            return domains
 
         return self._run_with_retry(_op)
 
@@ -543,7 +565,7 @@ class Database:
         """Borra el historial anterior a `before`, o todo si es None. Conserva los dispositivos."""
         def _op() -> int:
             deleted = 0
-            for table in ("events", "traffic_samples", "anomalies", "dns_queries"):
+            for table in ("events", "traffic_samples", "anomalies", "dns_queries", "dns_answers"):
                 if before is None:
                     cursor = self._conn.execute(f"DELETE FROM {table}")
                 else:

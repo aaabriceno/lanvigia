@@ -63,6 +63,13 @@ CREATE TABLE IF NOT EXISTS dns_queries (
     timestamp REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS dns_answers (
+    domain TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    timestamp REAL NOT NULL,
+    PRIMARY KEY (domain, ip)
+);
+
 CREATE TABLE IF NOT EXISTS subnets (
     cidr TEXT PRIMARY KEY,
     source TEXT NOT NULL,

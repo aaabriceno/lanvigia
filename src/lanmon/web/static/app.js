@@ -1361,19 +1361,23 @@
     const dnsBody = $("dns-tbody");
     clearEl(dnsBody);
     const dns = (state.dashboard?.dns_queries || []).filter(
-      (r) => !q || String(r.domain || "").toLowerCase().includes(q)
+      (r) => !q || `${r.domain} ${(r.ips || []).join(" ")}`.toLowerCase().includes(q)
     );
     if (!dns.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.appendChild(emptyRows("Todavía no se registraron consultas."));
-      td.colSpan = 3;
+      td.colSpan = 4;
       tr.appendChild(td);
       dnsBody.appendChild(tr);
     } else {
       dns.forEach((row) => {
         const tr = document.createElement("tr");
         tr.appendChild(el("td", "mono", row.domain));
+        const ips = row.ips || [];
+        const tdIp = el("td", "mono", labels.addressList(ips));
+        if (ips.length > 1) tdIp.title = ips.join("\n");
+        tr.appendChild(tdIp);
         tr.appendChild(el("td", "mono", String(row.hits)));
         tr.appendChild(timeCell("td", row.last_queried));
         dnsBody.appendChild(tr);

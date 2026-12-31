@@ -18,6 +18,7 @@ from lanmon.traffic.frames import (
     PROTO_TCP,
     PROTO_UDP,
     ArpFrame,
+    parse_dns_answer,
     parse_dns_question,
     parse_frame,
 )
@@ -31,6 +32,8 @@ except ImportError:  # pragma: no cover
     scapy_sniff = None
     DNS = DNSQR = ICMP = IP = TCP = UDP = ARP = Ether = None
 
+
+MAX_DNS_ANSWERS = 5000  # por ciclo
 
 _WELL_KNOWN_TCP_PORTS: dict[int, str] = {
     21: "FTP",
@@ -211,6 +214,8 @@ class Sniffer:
         self._lock = threading.Lock()
         self._stats: dict[str, TrafficStats] = defaultdict(TrafficStats)
         self._dns_queries: list[dict[str, Any]] = []
+        # (dominio, IP) -> última respuesta que las relacionó
+        self._dns_answers: dict[tuple[str, str], float] = {}
         self._flows: dict[tuple[Any, ...], Flow] = {}
         # Direcciones privadas de fuera de lo monitoreado: delatan otras subredes.
         self._remote_ips: set[str] = set()
@@ -357,10 +362,19 @@ class Sniffer:
     def _check_dns_reply(
         self, src_ip: str, dst_ip: str, src_mac: str, proto: int, tcp_flags: int, payload: bytes, now: float
     ) -> None:
-        """Pasa al analizador las respuestas DNS. En TCP cuenta el envío de datos (PSH), no un puerto abierto."""
+        """Pasa al analizador las respuestas DNS y anota qué IP tiene cada dominio.
+
+        En TCP cuenta el envío de datos (PSH), no un puerto abierto.
+        """
         answered = is_dns_response(payload) if proto == PROTO_UDP else proto == PROTO_TCP and bool(tcp_flags & 0x08)
         if answered and self._analyzer is not None:
             self._analyzer.observe_dns_reply(src_ip, dst_ip, src_mac, timestamp=now)
+        answer = parse_dns_answer(payload) if self._is_monitored_ip(dst_ip) else None
+        if answer is not None and answer[0]:
+            with self._lock:
+                for ip in answer[1]:
+                    if len(self._dns_answers) < MAX_DNS_ANSWERS:
+                        self._dns_answers[(answer[0].lower(), ip)] = now
 
     def _record_arp(self, arp: ArpFrame, now: float) -> None:
         if self._analyzer is None:
@@ -491,6 +505,14 @@ class Sniffer:
             if reset:
                 self._stats.clear()
             return snapshot
+
+    def get_dns_answers(self, reset: bool = False) -> list[dict[str, Any]]:
+        """Direcciones que el DNS dio para cada dominio."""
+        with self._lock:
+            answers = [{"domain": d, "ip": ip, "timestamp": ts} for (d, ip), ts in self._dns_answers.items()]
+            if reset:
+                self._dns_answers.clear()
+            return answers
 
     def get_dns_queries(self, reset: bool = False) -> list[dict[str, Any]]:
         """Devuelve las consultas DNS capturadas."""

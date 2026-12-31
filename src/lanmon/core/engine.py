@@ -89,6 +89,7 @@ class LanMonitorEngine:
         # 3. Extracción de métricas de tráfico y consultas DNS de la ventana
         traffic_stats = self.sniffer.get_stats(reset=True)
         dns_queries = self.sniffer.get_dns_queries(reset=True)
+        dns_answers = self.sniffer.get_dns_answers(reset=True)
         flows = self.sniffer.get_flows(reset=True)
 
         # 4. Análisis de líneas base, picos anómalos y resumen de patrones
@@ -111,6 +112,8 @@ class LanMonitorEngine:
                 )
             if dns_queries:
                 self.db.log_dns_queries(dns_queries)
+            if dns_answers:
+                self.db.save_dns_answers(dns_answers)
             self._save_alerts()
         except Exception as exc:
             if self.audit_logger is not None:

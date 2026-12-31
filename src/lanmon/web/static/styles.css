@@ -1703,3 +1703,10 @@ textarea {
 .notify-form p:empty {
   display: none;
 }
+
+/* Un dominio largo se parte en vez de esconder las demás columnas. */
+#dns-tbody td:first-child:not([colspan]) {
+  min-width: 150px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
