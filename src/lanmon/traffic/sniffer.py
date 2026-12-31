@@ -250,6 +250,8 @@ class Sniffer:
             parsed.src_ip, parsed.dst_ip, parsed.dst_mac, parsed.length, parsed.ttl,
             parsed.proto, parsed.src_port, parsed.dst_port, parsed.tcp_flags, dns, now,
         )
+        if parsed.defect and self._analyzer is not None:
+            self._analyzer.observe_malformed(parsed.src_ip, parsed.dst_ip, parsed.defect, timestamp=now)
         if parsed.src_port == DNS_PORT:
             self._check_dns_reply(
                 parsed.src_ip, parsed.dst_ip, frame[6:12].hex(":"),

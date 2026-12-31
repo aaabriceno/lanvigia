@@ -32,6 +32,7 @@ from lanmon.discovery.scanner import (
     validate_subnet,
 )
 from lanmon.discovery.services import SERVICE_NAMES, service_name
+from lanmon.program_check import check_program
 from lanmon.programs import ProgramsUnavailable, read_programs
 from lanmon.security.keyring_store import (
     KeyManager,
@@ -106,6 +107,10 @@ class AnalyzeRequest(BaseModel):
     mac: str = Field(..., min_length=1, max_length=64)
     # Solo desempata cuando una misma MAC responde por varias IP; nunca se usa si no coincide.
     ip: Optional[str] = Field(default=None, max_length=45)
+
+
+class ProgramRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
 
 
 class LabelRequest(BaseModel):
@@ -303,7 +308,7 @@ class LanMonitorSessionManager:
             engine = self._engine
         return engine.analyzer.dns_servers() if engine is not None else []
 
-    def programs(self) -> list[dict[str, Any]]:
+    def programs(self, with_sites: bool = True) -> list[dict[str, Any]]:
         """Programas de esta computadora que usan la red ahora mismo."""
         with self._lock:
             engine = self._engine
@@ -317,9 +322,16 @@ class LanMonitorSessionManager:
                 return {}
 
         try:
-            return [asdict(program) for program in read_programs(find_domains=find_domains)]
+            return [asdict(program) for program in read_programs(find_domains=find_domains if with_sites else None)]
         except ProgramsUnavailable as exc:
             raise DeviceActionError(503, str(exc)) from exc
+
+    def verify_program(self, path: str) -> dict[str, Any]:
+        """Comprueba un programa de la lista. No acepta otros archivos."""
+        found = next((p for p in self.programs(with_sites=False) if p["path"] == path), None)
+        if found is None:
+            raise DeviceActionError(404, "Ese programa ya no está usando la red.")
+        return asdict(check_program(path, tuple(found["pids"])))
 
     def clear_history(self) -> int:
         with self._lock:
@@ -1231,6 +1243,13 @@ def create_app(
     def api_programs():
         try:
             return manager.programs()
+        except DeviceActionError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    @app.post("/api/programs/verify")
+    def api_verify_program(body: ProgramRequest):
+        try:
+            return manager.verify_program(body.path)
         except DeviceActionError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 

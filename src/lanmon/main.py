@@ -10,10 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from lanmon.cli.display import render, render_programs
+from lanmon.cli.display import render, render_check, render_programs
 from lanmon.core.event_bus import EventBus
 from lanmon.core.factory import default_engine_factory
 from lanmon.discovery.scanner import validate_subnet
+from lanmon.program_check import check_program
 from lanmon.programs import ProgramsUnavailable, read_programs
 from lanmon.security.keyring_store import (
     KeyManager,
@@ -92,6 +93,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--once",
         action="store_true",
         help="Hacer un solo escaneo, mostrar el resultado y salir",
+    )
+    parser.add_argument(
+        "--verify",
+        metavar="ARCHIVO",
+        default=None,
+        help="Mostrar la huella SHA-256 de un archivo y si viene de un paquete o tiene firma",
+    )
+    parser.add_argument(
+        "--sha256",
+        metavar="HUELLA",
+        default=None,
+        help="Con --verify: comprobar que el archivo tiene esta huella",
     )
     parser.add_argument(
         "--programs",
@@ -248,11 +261,29 @@ def _show_programs(once: bool, interval: Optional[float], interactive: bool) -> 
         return 0
 
 
+def _verify_file(path: str, expected: Optional[str]) -> int:
+    """Muestra la huella y el origen de un archivo. Devuelve 1 si no es el esperado."""
+    check = check_program(os.path.realpath(path))
+    print(render_check(check))
+    if check.sha256 is None:
+        return 1
+    if expected is not None:
+        matches = expected.strip().lower() == check.sha256
+        print("La huella coincide." if matches else "LA HUELLA NO COINCIDE: no abras este archivo.")
+        return 0 if matches else 1
+    return 1 if check.status in ("modified", "bad_signature") else 0
+
+
 def main(argv: Optional[list[str]] = None, stop: Optional[StopSignal] = None) -> int:
     stop = stop or StopSignal()
     interactive = _prepare_terminal()
-    args = build_arg_parser().parse_args(argv)
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
 
+    if args.sha256 is not None and args.verify is None:
+        parser.error("--sha256 necesita --verify ARCHIVO")
+    if args.verify is not None:
+        return _verify_file(args.verify, args.sha256)
     if args.programs:
         # Antes de bajar de root: con sudo también se ven los programas del sistema.
         return _show_programs(args.once, args.interval, interactive)

@@ -47,6 +47,7 @@
     ["beaconing", "Conexiones periódicas"],
     ["traffic_spike", "Pico de tráfico"],
     ["port_policy", "Puerto no permitido"],
+    ["malformed_packets", "Paquetes malformados"],
   ]);
 
   const DIRECTIONS = new Map([
@@ -119,6 +120,7 @@
     ["traffic_spike", "M1 11h3.500l3-8.5 3 11 1.8-4.500H15"],
     ["beaconing", "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13z M8 4.500V8l2.5 1.5"],
     ["broadcast_storm", "M7 8h2 M5 11a4 4 0 0 1 0-6 M11 5a4 4 0 0 1 0 6 M2.8 13.200a7 7 0 0 1 0-10.4 M13.2 2.800a7 7 0 0 1 0 10.4"],
+    ["malformed_packets", "M9 1.500H3v13h10V5.500L9 1.500z M9 1.500v4h4 M6 8l4 4 M10 8l-4 4"],
     ["joined", "M1.5 8H9 M6 5l3 3-3 3 M9.5 2H14v12H9.5"],
     ["left", "M6.5 2H2v12h4.5 M6 8h8.5 M11.5 5l3 3-3 3"],
     ["ip_changed", "M2 5h11 M10 2l3 3-3 3 M14 11H3 M6 8l-3 3 3 3"],
@@ -164,6 +166,24 @@
   // "443 · Página web segura (HTTPS)"; UDP se indica porque lo habitual es TCP.
   const portLabel = (p) =>
     `${p.port}${p.protocol === "UDP" ? " UDP" : ""}${p.service ? ` · ${p.service}` : ""}`;
+
+  // Resultado de verificar un programa: [etiqueta, clase, explicación].
+  const PROGRAM_CHECKS = {
+    verified: (s) => ["Verificado", "tag tag-ok", `Pertenece al paquete «${s}» y no ha cambiado desde que se instaló.`],
+    modified: (s) => ["Modificado", "tag tag-danger", `Pertenece al paquete «${s}», pero el archivo ya no es el que se instaló. Si no lo cambiaste tú, reinstala el paquete.`],
+    packaged: (s) => ["Con paquete", "tag", `Pertenece al paquete «${s}», que no guarda datos para saber si cambió.`],
+    snap: (s) => ["Snap", "tag tag-ok", `Es la aplicación Snap «${s}». El sistema no permite modificar sus archivos.`],
+    unpackaged: () => ["Sin paquete", "tag tag-warn", "No lo instaló el sistema. Es normal si lo descargaste tú o se actualiza solo; si no lo reconoces, revísalo."],
+    replaced: () => ["En uso", "tag", "El archivo del disco ya no es el que se está ejecutando: se actualizó hace poco o funciona dentro de un contenedor (Flatpak, Docker). Reinícialo y verifica otra vez."],
+    signed: (s) => ["Firmado", "tag tag-ok", `Tiene una firma digital válida de «${s || "firmante sin nombre"}».`],
+    bad_signature: (s) => ["Firma no válida", "tag tag-danger", `La firma${s ? ` de «${s}»` : ""} no es válida: el archivo cambió o el firmante no es de confianza.`],
+    unsigned: () => ["Sin firma", "tag tag-warn", "No tiene firma digital. Pasa con muchos programas pequeños o gratuitos; si no lo reconoces, revísalo."],
+    unreadable: () => ["Sin permiso", "tag", "El sistema no deja leer el archivo."],
+  };
+  const programCheck = (status, source) =>
+    Object.hasOwn(PROGRAM_CHECKS, status)
+      ? PROGRAM_CHECKS[status](source)
+      : ["Sin comprobar", "tag", "No se pudo saber de dónde viene. Puedes comparar su huella con la que publica el autor."];
 
   const programName = (p) => (p.hidden ? "Sin permiso para ver el programa" : p.name);
 
@@ -284,6 +304,7 @@
     connectionState,
     portLabel,
     programName,
+    programCheck,
     filterPrograms,
     dnsStatus,
     kindIcon,

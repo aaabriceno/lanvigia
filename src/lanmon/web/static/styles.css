@@ -49,6 +49,7 @@
   --kind-traffic-spike: #379f3f;
   --kind-beaconing: #22e5b9;
   --kind-broadcast-storm: #a47735;
+  --kind-malformed-packets: #b8c41e;
   /* accent: texto y líneas; accent-btn: fondo con letra blanca */
   --accent: #60a5fa;
   --accent-btn: #2563eb;
@@ -100,6 +101,7 @@
   --kind-traffic-spike: #256b00;
   --kind-beaconing: #22a86d;
   --kind-broadcast-storm: #bb7f4c;
+  --kind-malformed-packets: #005878;
 }
 
 :root[data-accent="violet"] { --accent: #a78bfa; --accent-btn: #7c3aed; }
@@ -1739,6 +1741,7 @@ textarea {
 [data-kind="traffic_spike"] { --kind: var(--kind-traffic-spike); }
 [data-kind="beaconing"] { --kind: var(--kind-beaconing); }
 [data-kind="broadcast_storm"] { --kind: var(--kind-broadcast-storm); }
+[data-kind="malformed_packets"] { --kind: var(--kind-malformed-packets); }
 [data-kind="joined"] { --kind: var(--ok); }
 [data-kind="ip_changed"] { --kind: var(--accent); }
 [data-kind="ip_conflict"] { --kind: var(--danger); }
@@ -1842,3 +1845,13 @@ td > .device-type { vertical-align: middle; }
   padding-left: 24px;
   overflow-wrap: anywhere;
 }
+
+.program-row .tag { margin-right: 8px; }
+
+.program-check {
+  margin-top: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.program-check .copy-pill { white-space: normal; text-align: left; }

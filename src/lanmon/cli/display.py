@@ -3,6 +3,7 @@ from datetime import datetime
 from typing import Optional
 
 from lanmon.discovery.scanner import Device
+from lanmon.program_check import ProgramCheck
 from lanmon.programs import Program
 from lanmon.tracker.tracker import Event
 from lanmon.traffic.analyzer import AnomalyAlert, TrafficPatternSummary
@@ -98,6 +99,24 @@ def render_programs(programs: list[Program], width: Optional[int] = None) -> str
             ))
         lines.append("")
     return "\n".join(line if width is None else _truncate(line, width) if line else "" for line in lines)
+
+
+_CHECK_TEXT = {
+    "verified": "Verificado: es del paquete «{}» y no ha cambiado desde que se instaló.",
+    "modified": "MODIFICADO: es del paquete «{}», pero ya no es el archivo que se instaló.",
+    "packaged": "Es del paquete «{}», que no guarda datos para saber si cambió.",
+    "snap": "Es la aplicación Snap «{}».",
+    "unpackaged": "No pertenece a ningún paquete instalado. Es normal en un archivo descargado.",
+    "signed": "Firma digital válida de «{}».",
+    "bad_signature": "FIRMA NO VÁLIDA: el archivo cambió o el firmante no es de confianza ({}).",
+    "unsigned": "No tiene firma digital.",
+    "unreadable": "No se puede leer el archivo.",
+}
+
+
+def render_check(check: ProgramCheck) -> str:
+    text = _CHECK_TEXT.get(check.status, "No se pudo saber de dónde viene.").format(check.source or "sin nombre")
+    return text + (f"\nSHA-256: {check.sha256}" if check.sha256 else "")
 
 
 def render(

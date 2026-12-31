@@ -26,6 +26,7 @@
     programsError: "",
     programsBusy: false,
     openPrograms: new Set(),
+    programChecks: new Map(), // ruta -> { running, error, result }
     activeTab: "topology",
     showExternalNodes: true,
     inspectorOpen: true,
@@ -1511,6 +1512,42 @@
     if (JSON.stringify([state.programs, state.programsError]) !== before) renderPrograms();
   }
 
+  async function verifyProgram(path) {
+    if (state.programChecks.get(path)?.running) return;
+    state.programChecks.set(path, { running: true });
+    renderPrograms();
+    try {
+      const result = await apiFetch("/api/programs/verify", { method: "POST", body: JSON.stringify({ path }) });
+      state.programChecks.set(path, { result });
+    } catch (err) {
+      state.programChecks.set(path, { error: err.message });
+    }
+    renderPrograms();
+  }
+
+  function programCheckDetail(check) {
+    const box = el("div", "program-check");
+    if (check.error) {
+      box.appendChild(el("div", "", check.error));
+      return box;
+    }
+    const { status, source, sha256, interpreter } = check.result;
+    box.appendChild(el("div", "", labels.programCheck(status, source)[2]));
+    if (interpreter) {
+      box.appendChild(
+        el("div", "", "Es un programa que ejecuta otros (un intérprete): esta comprobación no dice nada del que está ejecutando.")
+      );
+    }
+    if (sha256) {
+      const row = el("div", "", "Huella SHA-256: ");
+      const pill = makeCopyPill(sha256);
+      pill.title = "Pulsa para copiar. Puedes buscarla en una web como VirusTotal; la aplicación no envía nada.";
+      row.appendChild(pill);
+      box.appendChild(row);
+    }
+    return box;
+  }
+
   function programHeader(p) {
     const tr = el("tr", "program-row");
     const td = el("td");
@@ -1532,6 +1569,21 @@
     tr.appendChild(td);
     const tdState = el("td");
     if (p.temporary) tdState.appendChild(el("span", "tag tag-warn", "Revisar"));
+    if (p.path) {
+      const check = state.programChecks.get(p.path);
+      if (check?.result) {
+        const [text, className] = labels.programCheck(check.result.status, check.result.source);
+        tdState.appendChild(el("span", className, text));
+      }
+      const button = el("button", "link-btn program-verify", check?.running ? "Verificando…" : "Verificar");
+      button.type = "button";
+      // Sin `disabled`: al desactivarse perdería el foco del teclado.
+      button.setAttribute("aria-disabled", check?.running ? "true" : "false");
+      button.dataset.program = `verify|${p.path}`;
+      button.addEventListener("click", () => verifyProgram(p.path));
+      tdState.appendChild(button);
+      if (check?.result || check?.error) td.appendChild(programCheckDetail(check));
+    }
     tr.appendChild(tdState);
     return tr;
   }
@@ -1572,6 +1624,7 @@
     $("programs-count").textContent = known === 1 ? "1 programa usa la red" : `${known} programas usan la red`;
 
     const LIMIT = 5;
+    const focusAgain = (button) => button.dataset.program === focused && button.focus({ preventScroll: true });
     programs.forEach((p) => {
       const id = `${p.name}|${p.path}`;
       const open = state.openPrograms.has(id);
@@ -1591,7 +1644,6 @@
         td.appendChild(more);
         tr.appendChild(td);
         tbody.appendChild(tr);
-        if (focused === id) more.focus({ preventScroll: true });
       }
       if (p.listening.length) {
         const tr = el("tr");
@@ -1602,6 +1654,7 @@
         tbody.appendChild(tr);
       }
     });
+    tbody.querySelectorAll("button[data-program]").forEach(focusAgain);
   }
 
   function renderEventsTable() {

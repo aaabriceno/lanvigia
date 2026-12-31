@@ -34,6 +34,7 @@ _TITLES = {
     "beaconing": "Conexiones periódicas",
     "traffic_spike": "Pico de tráfico",
     "port_policy": "Puerto no permitido",
+    "malformed_packets": "Paquetes malformados",
     "test": "Mensaje de prueba",
 }
 _SEVERITIES = {"low": "baja", "medium": "media", "high": "alta", "critical": "crítica"}

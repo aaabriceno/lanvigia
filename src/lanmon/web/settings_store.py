@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 ALERT_TYPES = (
     "arp_spoofing", "rogue_dns", "broadcast_storm", "port_scan", "beaconing", "traffic_spike", "port_policy",
+    "malformed_packets",
 )
 COLUMNS = (
     "status", "name", "ip", "type", "vendor", "services", "download", "upload", "last_seen",

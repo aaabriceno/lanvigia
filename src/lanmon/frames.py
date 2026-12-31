@@ -32,6 +32,7 @@ class IpFrame(NamedTuple):
     dst_port: Optional[int]
     tcp_flags: int
     payload: bytes  # solo en UDP
+    defect: Optional[str] = None  # algo que un equipo normal nunca envía
 
 
 def parse_frame(frame: bytes) -> Union[ArpFrame, IpFrame, None]:
@@ -70,6 +71,35 @@ def build_arp_request(mac: str, ip: str, target_ip: str) -> bytes:
     ))
 
 
+def _tcp_defect(flags: int, header: int) -> Optional[str]:
+    if header < 20:
+        return "tcp_length"
+    if flags & 0x03 == 0x03:
+        return "syn_fin"
+    if flags & 0x06 == 0x06:
+        return "syn_rst"
+    if flags & 0x16:  # con SYN, RST o ACK es una combinación posible
+        return None
+    if not flags & 0x3F:
+        return "null"
+    return "xmas" if flags & 0x29 == 0x29 else "fin" if flags & 0x01 else None
+
+
+def _ip_defect(src: bytes, dst: bytes, length: int, header: int, fragment: int, proto: int) -> Optional[str]:
+    if length and length < header:
+        return "ip_length"
+    if src[0] >= 224:
+        return "source"
+    if src == dst and src[0] != 127:
+        return "land"
+    start = (fragment & 0x1FFF) * 8
+    if start + length - header > 65535:
+        return "oversized"
+    if proto == PROTO_TCP and (start == 8 or start == 0 and fragment & 0x2000 and length - header < 20):
+        return "tiny_fragment"  # parte la cabecera TCP para esconderla de un cortafuegos
+    return None
+
+
 def _parse_ipv4(frame: bytes, offset: int) -> IpFrame:
     first, _, length, _, fragment, ttl, proto, _, src, dst = struct.unpack_from(
         "!BBHHHBBH4s4s", frame, offset
@@ -80,17 +110,19 @@ def _parse_ipv4(frame: bytes, offset: int) -> IpFrame:
     body = offset + header
     src_port = dst_port = None
     flags, payload = 0, b""
-    if fragment & 0x1FFF == 0:  # los demás fragmentos no llevan los puertos
+    defect = _ip_defect(src, dst, length, header, fragment, proto)
+    if fragment & 0x1FFF == 0 and defect not in ("tiny_fragment", "ip_length"):  # los demás fragmentos no llevan los puertos
         if proto == PROTO_TCP:
             src_port, dst_port = struct.unpack_from("!HH", frame, body)
-            (flags,) = struct.unpack_from("!B", frame, body + 13)
+            data_offset, flags = struct.unpack_from("!BB", frame, body + 12)
+            defect = defect or _tcp_defect(flags, (data_offset >> 4) * 4)
         elif proto == PROTO_UDP:
             src_port, dst_port = struct.unpack_from("!HH", frame, body)
             payload = frame[body + 8:]
     # La tarjeta puede entregar bloques grandes con longitud 0: vale el tamaño real.
     return IpFrame(
         inet_ntoa(src), inet_ntoa(dst), frame[:6].hex(":"), length or len(frame) - offset,
-        ttl, proto, src_port, dst_port, flags, payload,
+        ttl, proto, src_port, dst_port, flags, payload, defect,
     )
 
 

@@ -7,13 +7,15 @@ from typing import Any, Literal, Optional
 
 from lanmon.core.event_bus import EventBus
 from lanmon.own_probes import OwnProbes
-from lanmon.traffic.dns_monitor import DnsFinding, DnsMonitor
 from lanmon.frames import PROTO_TCP
+from lanmon.traffic.dns_monitor import DnsFinding, DnsMonitor
+from lanmon.traffic.malformed import MalformedMonitor
 from lanmon.traffic.port_policy import PortMonitor, PortPolicy, Violation
 from lanmon.traffic.scan_detector import ScanDetector, ScanEpisode, is_local_ip
 
 AlertType = Literal[
-    "port_scan", "traffic_spike", "arp_spoofing", "broadcast_storm", "beaconing", "port_policy", "rogue_dns"
+    "port_scan", "traffic_spike", "arp_spoofing", "broadcast_storm", "beaconing", "port_policy", "rogue_dns",
+    "malformed_packets",
 ]
 Severity = Literal["low", "medium", "high", "critical"]
 
@@ -29,6 +31,22 @@ _PORT_POLICY_GAP = 3600.0
 _DNS_GAP = 3600.0
 # Con más puertos que estos, un equipo recibe un solo aviso que los reúne.
 _MAX_PORT_ALERTS = 8
+
+_DEFECTS = {
+    "null": "TCP sin ninguna marca (escaneo NULL)",
+    "xmas": "TCP con marcas imposibles (escaneo Xmas)",
+    "fin": "cierres de conexiones que no existen (escaneo FIN)",
+    "syn_fin": "abrir y cerrar a la vez",
+    "syn_rst": "abrir y cortar a la vez",
+    "tcp_length": "tamaño de cabecera TCP falso",
+    "ip_length": "tamaño de paquete falso",
+    "source": "origen imposible",
+    "land": "origen y destino iguales (ataque LAND)",
+    "oversized": "fragmentos que superan el tamaño máximo (ping de la muerte)",
+    "tiny_fragment": "cabecera TCP partida en fragmentos para ocultarla",
+}
+# Estos no sirven para explorar: buscan colgar un equipo o esquivar un cortafuegos.
+_ATTACK_DEFECTS = {"land", "oversized", "tiny_fragment"}
 
 
 @dataclass(frozen=True)
@@ -120,6 +138,7 @@ class TrafficAnalyzer:
         self.watches_ports = False
 
         self._dns = DnsMonitor()
+        self._malformed = MalformedMonitor()
 
         self._lock = threading.Lock()
         # timestamps de paquetes broadcast/multicast
@@ -304,6 +323,35 @@ class TrafficAnalyzer:
             metrics=metrics,
         )
 
+    def observe_malformed(
+        self, src_ip: str, dst_ip: str, kind: str, timestamp: Optional[float] = None
+    ) -> Optional[AnomalyAlert]:
+        """Avisa de quien envía varios paquetes que un programa normal no crearía."""
+        now = time.time() if timestamp is None else timestamp
+        with self._lock:
+            found = self._malformed.observe(src_ip, dst_ip, kind, now)
+            group = self._open_group("malformed_packets", src_ip, now) if found is not None else None
+            if found is None or group is None:
+                return None
+            if group.occurrences == 1:
+                group.started_at = found.first_seen
+            kinds = sorted(found.kinds, key=lambda k: -found.kinds[k])
+            origin = f"Este equipo ({src_ip})" if src_ip in self._own_ips else src_ip
+            many = len(found.targets) > 1
+            target = f"{len(found.targets)} direcciones" if many else next(iter(found.targets))
+            return self._record_alert(AnomalyAlert(
+                alert_type="malformed_packets",
+                severity="high" if _ATTACK_DEFECTS & found.kinds.keys() else "medium",
+                source_ip=src_ip,
+                source_mac=self._arp_table.get(src_ip),
+                description=(
+                    f"{origin} envió paquetes que un programa normal no crea hacia {target}: "
+                    + "; ".join(_DEFECTS.get(k, k) for k in kinds[:3])
+                ),
+                timestamp=now,
+                metrics={"packets": found.count, "kinds": dict(found.kinds), "targets": sorted(found.targets)[:20]},
+            ), group)
+
     def _open_group(
         self, alert_type: str, source_key: str, now: float, gap: float = _GROUP_GAP
     ) -> Optional[_AlertGroup]:
@@ -383,6 +431,7 @@ class TrafficAnalyzer:
         self._scans.cleanup(now)
         self._ports.cleanup(now)
         self._dns.cleanup(now)
+        self._malformed.cleanup(now)
 
     def observe_arp(
         self,

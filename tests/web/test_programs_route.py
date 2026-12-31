@@ -1,5 +1,6 @@
 from tests.web.test_device_routes import HEADERS, _Env, env  # noqa: F401
 
+from lanmon.program_check import ProgramCheck
 from lanmon.programs import Destination, Program, ProgramsUnavailable
 from lanmon.web import server
 
@@ -31,3 +32,15 @@ def test_programs_with_their_site(env, monkeypatch):  # noqa: F811
 
 def test_programs_need_the_app_unlocked(tmp_path):
     assert _Env(tmp_path).client.get("/api/programs", headers=HEADERS).status_code == 409
+
+
+def test_only_listed_programs_can_be_verified(env, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(server, "read_programs", lambda find_domains: [Program("x", "/usr/bin/x", pids=[7])])
+    monkeypatch.setattr(server, "check_program", lambda path, pids: ProgramCheck("verified", "ab", f"{path}{pids}"))
+
+    def verify(path, headers=HEADERS):
+        return env.client.post("/api/programs/verify", json={"path": path}, headers=headers)
+
+    assert verify("/usr/bin/x").json()["source"] == "/usr/bin/x(7,)"
+    assert verify("/etc/hostname").status_code == 404
+    assert verify("/usr/bin/x", headers={}).status_code == 401

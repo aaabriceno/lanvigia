@@ -81,7 +81,8 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
   - **DNS autorizados:** indica en qué servidores DNS confías. Avisa si responde otro equipo, si un dispositivo usa otro DNS de Internet o si el tuyo responde desde otra tarjeta de red. Apagado hasta que agregues uno.
   - **Correo y chat:** envía los avisos por correo o a un webhook (Discord, Slack u otro). Viene apagado. Las claves se guardan en el llavero del sistema, y las IP solo se incluyen si lo activas.
   - **Datos:** cuánto historial conservar, borrarlo, y exportar o importar los ajustes.
-- **Programas** muestra qué programas de esta computadora usan la red, con qué sitio conectan y por qué puerto, y marca los que se ejecutan desde una carpeta temporal. Solo informa: no cierra ni bloquea nada. En la terminal: `lanmon --programs` (con `sudo` incluye los del sistema).
+- **Programas** muestra qué programas de esta computadora usan la red, con qué sitio conectan y por qué puerto, y marca los que se ejecutan desde una carpeta temporal. «Verificar» dice si el programa viene de un paquete del sistema y sigue intacto (Linux con `apt`) o si tiene una firma válida (Windows), y calcula su huella SHA-256. Solo informa: no cierra ni bloquea nada, ni envía nada. En la terminal: `lanmon --programs` (con `sudo` incluye los del sistema).
+- Para revisar una descarga antes de abrirla: `lanmon --verify archivo --sha256 huella`, con la huella que publica el autor.
 - "Ampliar" abre el histórico de descarga y subida en grande.
 - Los tamaños se conservan entre sesiones.
 
@@ -91,6 +92,8 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
 - Con MAC aleatoria, habitual en celulares, no se puede saber el fabricante real.
 - Sin permiso de captura (modo limitado) no hay datos de tráfico; actívalo desde el aviso superior.
 - «Programas» solo ve esta computadora, no los demás equipos. Los del sistema aparecen sin nombre si no hay permisos, y una conexión de menos de 3 segundos puede no verse. El nombre del sitio es orientativo: varios comparten la misma dirección.
+- «Verificado» significa que el archivo es el original del paquete, no que el programa sea inofensivo. Tampoco protege si alguien ya controla el equipo como administrador.
+- Los paquetes malformados se revisan solo en IPv4, y hacen falta tres del mismo equipo para avisar.
 - La IP junto a cada sitio consultado sale de la respuesta del DNS; sin esa respuesta aparece «—».
 - El aviso de DNS solo ve las respuestas que llegan a este equipo: en una red con switch o Wi-Fi son casi siempre las suyas. No ve el DNS cifrado ni IPv6.
 - La tabla de puertos permitidos no revisa IPv6, y no detecta un programa malicioso que use un puerto permitido, como el 443.

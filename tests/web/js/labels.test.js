@@ -102,3 +102,11 @@ test("programas: nombres, puertos y búsqueda", () => {
   assert.equal(L.filterPrograms(list, "nada").length, 0);
   assert.equal(L.connectionState("closing")[0], "Cerrando");
 });
+
+test("programas: resultado de la verificación", () => {
+  assert.equal(L.programCheck("verified", "ejemplo")[0], "Verificado");
+  assert.match(L.programCheck("modified", "ejemplo")[2], /«ejemplo»/);
+  assert.match(L.programCheck("signed", null)[2], /sin nombre/);
+  assert.equal(L.programCheck("unchecked", null)[0], "Sin comprobar");
+  assert.equal(L.programCheck("constructor", null)[0], "Sin comprobar");
+});
