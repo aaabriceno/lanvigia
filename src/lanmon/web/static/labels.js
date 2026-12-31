@@ -103,6 +103,12 @@
   // "192.0.2.10:443"; sin puerto (por ejemplo, un ping) solo la dirección.
   const endpoint = (ip, port) => (port === null || port === undefined ? ip : `${ip}:${port}`);
 
+  // Ctrl+W: segundo plano. Ctrl+Q: salir.
+  const windowShortcut = (ev) =>
+    (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && !ev.repeat
+      ? { w: "hide", q: "quit" }[ev.key.toLowerCase()] || null
+      : null;
+
   // "192.0.2.10 y 2 más"; "—" si no se vio la respuesta.
   const addressList = (ips) =>
     ips.length > 1 ? `${ips[0]} y ${ips.length - 1} más` : ips[0] || "—";
@@ -203,6 +209,7 @@
     duration,
     alertSpan,
     addressList,
+    windowShortcut,
     channelStatus,
     vendor,
     deviceName,

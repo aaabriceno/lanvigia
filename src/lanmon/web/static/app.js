@@ -172,6 +172,12 @@
         const search = $("global-search");
         if (!search.disabled) search.focus();
       }
+      const action = labels.windowShortcut(ev);
+      if (action) {
+        ev.preventDefault();
+        // Al salir, el servidor puede cerrarse antes de responder.
+        apiFetch("/api/window", { method: "POST", body: JSON.stringify({ action }) }).catch(() => {});
+      }
     });
 
     document.querySelectorAll('input[name="map_view"]').forEach((r) =>

@@ -135,6 +135,10 @@ class ClearHistoryRequest(BaseModel):
     confirm: bool = False
 
 
+class WindowRequest(BaseModel):
+    action: Literal["hide", "quit"]
+
+
 class SaveFileRequest(BaseModel):
     kind: Literal["report", "settings"]
 
@@ -224,6 +228,8 @@ class LanMonitorSessionManager:
         self._load_engine_settings()
         # La ventana de escritorio lo reemplaza por su diálogo nativo de guardado.
         self.choose_save_path: Optional[Callable[[str], Optional[str]]] = None
+        # También la pone la ventana: esconderse o salir con los atajos de teclado.
+        self.window_action: Optional[Callable[[str], None]] = None
         self._next_purge = 0.0
 
         self._lock = threading.RLock()
@@ -1273,6 +1279,14 @@ def create_app(
             except OSError as exc:
                 raise HTTPException(status_code=500, detail=f"No se pudo guardar: {exc}") from exc
         return {"supported": True, "path": path or None}
+
+    @app.post("/api/window")
+    def api_window(body: WindowRequest):
+        """Esconde o cierra la ventana de escritorio; en un navegador no hace nada."""
+        if manager.window_action is None:
+            return {"supported": False}
+        manager.window_action(body.action)
+        return {"supported": True}
 
     @app.get("/api/ui-prefs")
     def api_get_ui_prefs():

@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 import uvicorn
 
+from lanmon.desktop.background import SingleInstance, create_qt_background
 from lanmon.main import _enforce_least_privilege
 from lanmon.security.keyring_store import get_default_audit_log_path, get_default_db_path
 from lanmon.web.server import LanMonitorSessionManager, WebAppConfig, create_app
@@ -143,6 +144,9 @@ class DesktopApp:
         self.app, self.manager = create_app(self.config)
         self._uvicorn_server: Optional[uvicorn.Server] = None
         self._server_thread: Optional[threading.Thread] = None
+        self.instance = SingleInstance(self.config.db_path)
+        self._window: Any = None
+        self._background: Any = None  # solo con Qt
 
     @property
     def launch_url(self) -> str:
@@ -182,7 +186,36 @@ class DesktopApp:
             if self._server_thread is not None and self._server_thread.is_alive():
                 self._server_thread.join(timeout=3.0)
 
+    def _attach_background(self) -> None:
+        """Se llama en cada carga de la página; solo cuenta la primera."""
+        if self._background is not None:
+            return
+        try:
+            from webview.platforms.qt import BrowserView
+
+            self._background = create_qt_background(BrowserView.instances[self._window.uid], self._window.destroy)
+        except Exception as exc:
+            print(f"Aviso: sin icono de segundo plano ({exc}).", file=sys.stderr)
+
+    def window_action(self, action: str) -> None:
+        """Atajos Ctrl+W (segundo plano) y Ctrl+Q (salir). Válido desde cualquier hilo."""
+        if action == "quit":
+            self._window.destroy()
+        elif self._background is not None:
+            self._background.hide_requested.emit()
+        else:
+            self._window.minimize()
+
+    def show_window(self) -> None:
+        if self._background is not None:
+            self._background.show_requested.emit()
+        elif self._window is not None:
+            self._window.restore()
+
     def run(self) -> int:
+        if not self.use_browser and self.instance.show_running():
+            print("LAN Monitor ya estaba abierto: se muestra su ventana.", file=sys.stderr)
+            return 0
         self.start_backend()
         try:
             gui_backend = _select_webview_gui()
@@ -201,12 +234,19 @@ class DesktopApp:
                         text_select=True,
                         background_color="#e9ecf1" if self.manager.settings.load()["theme"] == "light" else "#111316",
                     )
+                    self._window = window
                     self.manager.choose_save_path = lambda name: _ask_save_path(window, name)
+                    self.manager.window_action = self.window_action
                     qt_pages: list[Any] = []
                     if gui_backend == "qt":
                         window.events.loaded += lambda: _hold_qt_pages(qt_pages)
+                        window.events.loaded += self._attach_background
+                    self.instance.listen(self.show_window)
                     webview.start(gui=gui_backend)
-                    self.manager.choose_save_path = None
+                    self.instance.close()
+                    self.manager.choose_save_path = self.manager.window_action = None
+                    if self._background is not None:
+                        self._background.close()
                     _flush_qt_deletions(qt_pages)
                     return 0
                 except Exception as exc:
@@ -225,6 +265,7 @@ class DesktopApp:
             except KeyboardInterrupt:
                 return 0
         finally:
+            self.instance.close()
             self.shutdown()
 
 

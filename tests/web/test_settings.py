@@ -282,6 +282,16 @@ def test_trusted_dns_reaches_the_engine(env):
     assert env.post("/api/settings/reset", section="dns").json()["dns_servers"] == []
 
 
+def test_window_shortcuts_route(env):
+    assert env.post("/api/window", action="hide").json() == {"supported": False}
+    calls = []
+    env.manager.window_action = calls.append
+    assert env.post("/api/window", action="hide").json() == {"supported": True}
+    assert env.post("/api/window", action="otra").status_code == 422
+    assert env.post("/api/window", headers={}, action="quit").status_code == 401
+    assert calls == ["hide"]
+
+
 def test_port_alert_does_not_wait_for_the_scan(env, monkeypatch):
     import threading
     import time

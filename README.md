@@ -70,6 +70,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
 ## Uso de la ventana
 
 - Arrastra los bordes del menú, del panel derecho o del panel inferior para cambiar su tamaño. Doble clic los restaura.
+- `Ctrl W` deja la aplicación en segundo plano y `Ctrl Q` sale del todo, igual que la X. Para volver, usa el icono junto al reloj o abre la aplicación otra vez. En Windows, `Ctrl W` minimiza la ventana.
 - `Ctrl +`, `Ctrl -` y `Ctrl 0`, o los botones A− / A+ de Ajustes, cambian el tamaño de toda la interfaz.
 - **Ajustes** reúne las opciones por secciones, con buscador y restauración por sección:
   - **Apariencia:** tema oscuro (inicial), claro o el del sistema, color principal, letra del sistema o IBM Plex Sans, y tamaño de la interfaz y de los botones.

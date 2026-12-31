@@ -54,3 +54,13 @@ test("direcciones de un sitio", () => {
   assert.equal(L.addressList(["192.0.2.10"]), "192.0.2.10");
   assert.equal(L.addressList(["192.0.2.10", "192.0.2.11", "2001:db8::1"]), "192.0.2.10 y 2 más");
 });
+
+test("atajos de la ventana", () => {
+  const key = (k, extra = {}) => L.windowShortcut({ key: k, ctrlKey: true, ...extra });
+  assert.equal(key("w"), "hide");
+  assert.equal(key("Q"), "quit"); // con Bloq Mayús
+  assert.equal(key("k"), null);
+  assert.equal(key("w", { ctrlKey: false }), null);
+  assert.equal(key("w", { shiftKey: true }), null);
+  assert.equal(key("w", { repeat: true }), null);
+});
