@@ -162,6 +162,13 @@
     return secs >= 1 ? `Duró ${duration(secs)}` : "";
   }
 
+  // Estado de un canal de avisos (correo o webhook).
+  function channelStatus(channel, now) {
+    if (channel.last_error) return `Último intento fallido: ${channel.last_error}`;
+    if (channel.last_sent) return `Último envío correcto ${relativeTime(channel.last_sent, now)}.`;
+    return channel.has_secret ? "Clave guardada. Todavía no se ha enviado ningún aviso." : "";
+  }
+
   function vendor(value) {
     return value === RANDOM_MAC_VENDOR ? "Oculto (MAC aleatoria)" : value;
   }
@@ -190,6 +197,7 @@
     relativeTime,
     duration,
     alertSpan,
+    channelStatus,
     vendor,
     deviceName,
     HELP,

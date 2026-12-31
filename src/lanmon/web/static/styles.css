@@ -1673,3 +1673,33 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.notify-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.notify-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.notify-field .set-input,
+.notify-field .tb-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.notify-full {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.notify-form p:empty {
+  display: none;
+}

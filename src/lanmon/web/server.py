@@ -24,6 +24,7 @@ from lanmon.core.engine import EngineCycleSnapshot, LanMonitorEngine
 from lanmon.core.event_bus import BusMessage, EventBus
 from lanmon.core.factory import default_engine_factory
 from lanmon.core.identity_service import AnalysisInProgress, IdentityService
+from lanmon.core.notifier import Notifier, NotifyError
 from lanmon.core.subnet_service import SubnetService
 from lanmon.discovery.profiler import COMMON_PROFILE_PORTS, discover_local_subnets, is_randomized_mac
 from lanmon.discovery.scanner import (
@@ -121,6 +122,15 @@ class ResetRequest(BaseModel):
     section: str = Field(..., max_length=32)
 
 
+class NotifySecretRequest(BaseModel):
+    channel: Literal["email", "webhook"]
+    value: str = Field(..., max_length=2048)
+
+
+class NotifyTestRequest(BaseModel):
+    channel: Literal["email", "webhook"]
+
+
 class ClearHistoryRequest(BaseModel):
     confirm: bool = False
 
@@ -210,6 +220,7 @@ class LanMonitorSessionManager:
         self.engine_factory = engine_factory or default_engine_factory
 
         self.settings = SettingsStore(Path(config.db_path).parent / "settings.json")
+        self.notifier = Notifier(self.settings.load, self.key_manager)
         self._load_engine_settings()
         # La ventana de escritorio lo reemplaza por su diálogo nativo de guardado.
         self.choose_save_path: Optional[Callable[[str], Optional[str]]] = None
@@ -261,6 +272,8 @@ class LanMonitorSessionManager:
         if engine_changes:
             self.update_config(**engine_changes)
         self.settings.update(clean)
+        if any(key.startswith("notify_") for key in clean):
+            self.notifier.config_changed()
         if "port_watch" in clean or "port_rules" in clean:
             with self._lock:
                 if self._engine is not None:
@@ -375,6 +388,7 @@ class LanMonitorSessionManager:
         )
         self._subnets.start()
         self._unsubscribe_bus = bus.subscribe("*", self._on_bus_message)
+        bus.subscribe("anomaly.detected", lambda msg: self.notifier.on_alert(msg.payload))
 
         if mode == "l2_raw":
             try:
@@ -1133,7 +1147,8 @@ def create_app(
         return {
             "app": "lanmon",
             "version": __version__,
-            "settings": manager.get_settings(),
+            # Los datos de correo son personales: no van en un archivo que se puede compartir.
+            "settings": {k: v for k, v in manager.get_settings().items() if k not in SECTIONS["notify"]},
             "ui": ui_prefs.load(),
         }
 
@@ -1152,7 +1167,29 @@ def create_app(
     def api_reset_settings(body: ResetRequest):
         if body.section not in SECTIONS:
             raise HTTPException(status_code=400, detail="Sección desconocida.")
+        if body.section == "notify":
+            manager.notifier.clear_secrets()
         return manager.apply_settings({key: DEFAULT_SETTINGS[key] for key in SECTIONS[body.section]})
+
+    @app.get("/api/notify")
+    def api_notify_status():
+        """Estado de los canales. Nunca devuelve los secretos."""
+        return manager.notifier.status()
+
+    @app.post("/api/notify/secret")
+    def api_notify_secret(body: NotifySecretRequest):
+        try:
+            return {"saved": manager.notifier.set_secret(body.channel, body.value)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/notify/test")
+    def api_notify_test(body: NotifyTestRequest):
+        try:
+            manager.notifier.test(body.channel)
+        except NotifyError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"ok": True}
 
     @app.get("/api/ports")
     def api_ports():
@@ -1171,7 +1208,11 @@ def create_app(
         if document.get("app") != "lanmon":
             raise HTTPException(status_code=400, detail="El archivo no contiene ajustes de LAN Monitor.")
         try:
-            settings = manager.apply_settings(document.get("settings"))
+            imported = document.get("settings")
+            if isinstance(imported, dict):
+                # Un archivo ajeno no debe decidir a qué servidor se envía la contraseña guardada.
+                imported = {k: v for k, v in imported.items() if k not in SECTIONS["notify"]}
+            settings = manager.apply_settings(imported)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         ui = document.get("ui")

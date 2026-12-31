@@ -235,6 +235,100 @@
     }
   }
 
+  async function refreshNotify() {
+    let status;
+    try {
+      status = await deps.apiFetch("/api/notify");
+    } catch (err) {
+      console.warn("No se pudo leer el estado de los avisos:", err.message);
+      return;
+    }
+    const saved = "Guardada. Escribe otra para cambiarla";
+    const now = Date.now() / 1000;
+    $("mail-password").placeholder = status.email.has_secret ? saved : "";
+    $("hook-url").placeholder = status.webhook.has_secret ? saved : "https://…";
+    $("mail-status").textContent = window.LanmonLabels.channelStatus(status.email, now);
+    $("hook-status").textContent = window.LanmonLabels.channelStatus(status.webhook, now);
+  }
+
+  // Guarda la clave solo si se escribió una. Devuelve el aviso que haya que mostrar.
+  async function saveSecret(channel, input) {
+    if (!input.value) return "";
+    const { saved } = await post("/api/notify/secret", { channel, value: input.value });
+    input.value = "";
+    return saved ? "" : " No hay llavero en este sistema: la clave se olvidará al cerrar la app.";
+  }
+
+  async function saveNotify(channel, input, changes, okText) {
+    hideMessage();
+    try {
+      // El webhook valida su clave y el correo sus datos: primero lo que puede fallar.
+      if (channel === "email" && !(await save(changes))) return;
+      const warning = await saveSecret(channel, input);
+      if (channel === "email" || (await save(changes))) showMessage(okText + warning, false);
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+    refreshNotify();
+  }
+
+  // Los formularios se rellenan solo si cambió lo guardado: un error u otro ajuste
+  // no debe borrar lo que se está escribiendo.
+  let shownNotify = "";
+  function fillNotify() {
+    const mail = settings.notify_email;
+    $("notify-severity").value = settings.notify_min_severity;
+    $("notify-details").checked = settings.notify_details;
+    const stored = JSON.stringify([mail, settings.notify_webhook]);
+    if (stored === shownNotify) return;
+    shownNotify = stored;
+    $("mail-enabled").checked = mail.enabled;
+    ["host", "port", "security", "user", "sender"].forEach((key) => ($(`mail-${key}`).value = mail[key]));
+    $("mail-to").value = mail.to.join(", ");
+    $("hook-enabled").checked = settings.notify_webhook;
+  }
+
+  function bindNotify() {
+    $("notify-severity").addEventListener("change", (ev) => save({ notify_min_severity: ev.target.value }));
+    $("notify-details").addEventListener("change", (ev) => save({ notify_details: ev.target.checked }));
+    $("mail-security").addEventListener("change", (ev) => {
+      $("mail-port").value = { ssl: 465, starttls: 587, none: 25 }[ev.target.value];
+    });
+    $("notify-email-form").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const text = (id) => $(id).value.trim();
+      const email = {
+        enabled: $("mail-enabled").checked,
+        host: text("mail-host"),
+        port: Number($("mail-port").value),
+        security: $("mail-security").value,
+        user: text("mail-user"),
+        sender: text("mail-sender"),
+        to: text("mail-to").split(/[\s,;]+/).filter(Boolean),
+      };
+      saveNotify("email", $("mail-password"), { notify_email: email }, "Correo guardado.");
+    });
+    $("notify-webhook-form").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      saveNotify("webhook", $("hook-url"), { notify_webhook: $("hook-enabled").checked }, "Webhook guardado.");
+    });
+    document.querySelectorAll("[data-notify-test]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        hideMessage();
+        btn.disabled = true;
+        btn.textContent = "Enviando…";
+        try {
+          await post("/api/notify/test", { channel: btn.dataset.notifyTest });
+          showMessage("Prueba enviada. Revisa que haya llegado.", false);
+        } catch (err) {
+          showMessage(err.message, true);
+        }
+        btn.disabled = false;
+        btn.textContent = "Enviar prueba";
+      })
+    );
+  }
+
   function fill() {
     ["theme", "accent", "font", "density", "scan_profile"].forEach((name) =>
       radios(name).forEach((r) => (r.checked = r.value === settings[name]))
@@ -251,6 +345,7 @@
     checkboxes("set-columns").forEach((c) => (c.checked = settings.columns.includes(c.value)));
     checkboxes("set-port-watch").forEach((c) => (c.checked = settings.port_watch.includes(c.value)));
     fillPortRules();
+    fillNotify();
     checkboxes("set-alerts").forEach((c) => (c.checked = !settings.muted_alerts.includes(c.value)));
   }
 
@@ -288,7 +383,11 @@
     $("settings-search").value = "";
     hideMessage();
     resetClearButton();
+    shownNotify = "";
+    $("mail-password").value = "";
+    $("hook-url").value = "";
     fill();
+    refreshNotify();
     const status = deps.getStatus() || {};
     $("about-version").textContent = status.version || "—";
     $("about-db").textContent = status.db_path || "—";
@@ -474,6 +573,7 @@
         $("rule-note").value = "";
       }
     });
+    bindNotify();
     $("set-notify").addEventListener("change", (ev) => save({ notify_new_device: ev.target.checked }));
 
     $("set-retention").addEventListener("change", (ev) => {
@@ -504,6 +604,8 @@
       hideMessage();
       try {
         settings = await send("/api/settings/reset", { section });
+        if (section === "notify") shownNotify = "";
+        if (section === "notify") refreshNotify();
         if (section === "appearance") window.LanmonLayout.resetScale();
         fill();
         applyLook();

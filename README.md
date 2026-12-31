@@ -77,6 +77,7 @@ Para usar otra carpeta define `LANMON_DATA_DIR`, o indica los archivos con `--db
   - **Dispositivos:** columnas visibles, orden inicial y puertos que revisa «Analizar».
   - **Alertas:** cuáles se muestran y aviso cuando aparece un equipo nuevo.
   - **Puertos permitidos:** tabla de puertos por sentido (hacia Internet, desde Internet o dentro de la red). Avisa cuando un equipo usa uno que no está en la tabla. Viene apagada y no bloquea nada.
+  - **Correo y chat:** envía los avisos por correo o a un webhook (Discord, Slack u otro). Viene apagado. Las claves se guardan en el llavero del sistema, y las IP solo se incluyen si lo activas.
   - **Datos:** cuánto historial conservar, borrarlo, y exportar o importar los ajustes.
 - "Ampliar" abre el histórico de descarga y subida en grande.
 - Los tamaños se conservan entre sesiones.

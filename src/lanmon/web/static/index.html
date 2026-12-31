@@ -421,6 +421,7 @@
             <button type="button" class="nav-item" data-settings-tab="devices">Dispositivos</button>
             <button type="button" class="nav-item" data-settings-tab="alerts">Alertas</button>
             <button type="button" class="nav-item" data-settings-tab="ports">Puertos permitidos</button>
+            <button type="button" class="nav-item" data-settings-tab="notify">Correo y chat</button>
             <button type="button" class="nav-item" data-settings-tab="data">Datos</button>
             <button type="button" class="nav-item" data-settings-tab="about">Acerca de</button>
           </nav>
@@ -523,6 +524,41 @@
                   <thead><tr><th>Sentido</th><th>Puertos</th><th>Protocolo</th><th>Nota</th><th aria-label="Quitar"></th></tr></thead>
                   <tbody id="port-rules-tbody"></tbody>
                 </table>
+              </div>
+            </section>
+            <section data-settings-section="notify" class="hidden">
+              <h3>Correo y chat</h3>
+              <div class="setting" data-keywords="gravedad notificaciones correo webhook">
+                <div class="setting-text"><strong>Qué avisos enviar</strong><span>Se juntan en un solo mensaje por minuto como máximo. Los tipos que ocultes en «Alertas» no se envían.</span></div>
+                <select id="notify-severity" class="tb-select" aria-label="Gravedad mínima"><option value="low">Todos</option><option value="medium">Gravedad media o mayor</option><option value="high">Solo alta y crítica</option></select>
+              </div>
+              <div class="setting" data-keywords="privacidad ip datos">
+                <div class="setting-text"><strong>Incluir direcciones IP y detalles</strong><span>Apagado, el mensaje solo dice qué pasó y cuándo. Encendido, los datos de tu red salen por Internet hacia tu correo o chat.</span></div>
+                <input id="notify-details" type="checkbox" aria-label="Incluir direcciones IP y detalles" />
+              </div>
+              <div class="setting setting-wide" data-keywords="email smtp gmail outlook servidor contraseña">
+                <div class="setting-text"><strong>Correo</strong><span>Usa los datos SMTP de tu proveedor. Gmail necesita una «contraseña de aplicación», no la normal. La contraseña se guarda en el llavero del sistema.</span></div>
+                <form id="notify-email-form" class="notify-form" autocomplete="off">
+                  <label class="checkbox-row notify-full"><input id="mail-enabled" type="checkbox" /><span>Enviar avisos por correo</span></label>
+                  <label class="notify-field"><span>Servidor</span><input id="mail-host" class="set-input" type="text" placeholder="smtp.ejemplo.com" /></label>
+                  <label class="notify-field"><span>Cifrado</span><select id="mail-security" class="tb-select"><option value="ssl">SSL/TLS</option><option value="starttls">STARTTLS</option><option value="none">Sin cifrar (solo red interna, sin contraseña)</option></select></label>
+                  <label class="notify-field"><span>Puerto</span><input id="mail-port" class="set-input" type="number" min="1" max="65535" required /></label>
+                  <label class="notify-field"><span>Usuario</span><input id="mail-user" class="set-input" type="text" placeholder="nombre@ejemplo.com" /></label>
+                  <label class="notify-field"><span>Contraseña</span><input id="mail-password" class="set-input" type="password" autocomplete="new-password" /></label>
+                  <label class="notify-field"><span>Remitente</span><input id="mail-sender" class="set-input" type="text" placeholder="nombre@ejemplo.com" /></label>
+                  <label class="notify-field"><span>Enviar a (separados por coma)</span><input id="mail-to" class="set-input" type="text" placeholder="nombre@ejemplo.com" /></label>
+                  <p id="mail-status" class="notify-full muted" role="status"></p>
+                  <div class="modal-actions notify-full"><button type="button" class="tb-btn" data-notify-test="email">Enviar prueba</button><button type="submit" class="tb-btn tb-btn-primary">Guardar correo</button></div>
+                </form>
+              </div>
+              <div class="setting setting-wide" data-keywords="webhook discord slack json chat">
+                <div class="setting-text"><strong>Webhook (Discord, Slack u otro)</strong><span>Pega la dirección que te da el servicio. Quien la tenga puede escribir en tu canal, así que se guarda en el llavero y no se vuelve a mostrar.</span></div>
+                <form id="notify-webhook-form" class="notify-form" autocomplete="off">
+                  <label class="checkbox-row notify-full"><input id="hook-enabled" type="checkbox" /><span>Enviar avisos al webhook</span></label>
+                  <label class="notify-field notify-full"><span>Dirección</span><input id="hook-url" class="set-input" type="password" autocomplete="new-password" /></label>
+                  <p id="hook-status" class="notify-full muted" role="status"></p>
+                  <div class="modal-actions notify-full"><button type="button" class="tb-btn" data-notify-test="webhook">Enviar prueba</button><button type="submit" class="tb-btn tb-btn-primary">Guardar webhook</button></div>
+                </form>
               </div>
             </section>
             <section data-settings-section="data" class="hidden">

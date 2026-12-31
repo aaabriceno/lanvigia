@@ -1,3 +1,4 @@
+import copy
 import os
 import secrets
 import sys
@@ -59,6 +60,12 @@ class KeyManager:
     ):
         self.service_name = service_name
         self.account_name = account_name
+
+    def for_account(self, account_name: str) -> "KeyManager":
+        """Otro secreto en el mismo llavero."""
+        other = copy.copy(self)
+        other.account_name = account_name
+        return other
 
     def keyring_available(self) -> bool:
         """Indica si el backend de llavero del SO es utilizable."""

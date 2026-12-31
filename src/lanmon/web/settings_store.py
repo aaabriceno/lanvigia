@@ -2,6 +2,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -43,6 +44,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "muted_alerts": [],
     "port_watch": [],  # sentidos que se vigilan; vacío: apagado
     "port_rules": DEFAULT_RULES,
+    # Avisos fuera de la app. La contraseña y la dirección del webhook no van aquí: están en el llavero.
+    "notify_min_severity": "medium",
+    "notify_details": False,  # incluir IP y descripción
+    "notify_email": {
+        "enabled": False, "host": "", "port": 465, "security": "ssl", "user": "", "sender": "", "to": [],
+    },
+    "notify_webhook": False,
     "notify_new_device": True,
     "ask_capture": True,  # ofrecer la medición de tráfico al abrir
     "retention_days": 0,  # 0: conservar siempre
@@ -54,6 +62,7 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "devices": ("columns", "default_sort", "analyze_ports"),
     "alerts": ("muted_alerts", "notify_new_device"),
     "ports": ("port_watch", "port_rules"),
+    "notify": ("notify_min_severity", "notify_details", "notify_email", "notify_webhook"),
     "data": ("retention_days",),
 }
 
@@ -124,6 +133,39 @@ def _subnets(value: Any) -> list[str]:
     return subnets
 
 
+def _email_address(value: Any) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[^\s@<>,;:\"()]{1,64}@[^\s@<>,;:\"()]{1,190}", value.strip()):
+        raise ValueError("escribe un correo válido, por ejemplo nombre@ejemplo.com")
+    return value.strip()
+
+
+def _notify_email(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != set(DEFAULT_SETTINGS["notify_email"]):
+        raise ValueError("faltan datos")
+    host, user, port = value["host"], value["user"], value["port"]
+    if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9.:-]{0,253}", host.strip()):
+        raise ValueError("el servidor no es válido, por ejemplo smtp.ejemplo.com")
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("el puerto va de 1 a 65535")
+    if not isinstance(user, str) or len(user) > 254 or not user.isprintable():
+        raise ValueError("el usuario no es válido")
+    recipients = _list(value["to"])
+    if len(recipients) > 10:
+        raise ValueError("se admiten hasta 10 destinatarios")
+    clean = {
+        "enabled": _boolean(value["enabled"]),
+        "host": host.strip(),
+        "port": port,
+        "security": _choice("ssl", "starttls", "none")(value["security"]),
+        "user": user.strip(),
+        "sender": _email_address(value["sender"]) if value["sender"] else "",
+        "to": [_email_address(item) for item in recipients],
+    }
+    if clean["enabled"] and not (clean["host"] and clean["sender"] and clean["to"]):
+        raise ValueError("para activarlo faltan el servidor, el remitente o el destinatario")
+    return clean
+
+
 _VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "theme": _choice("dark", "light", "system"),
     "accent": _choice("blue", "violet", "teal", "orange", "pink"),
@@ -140,6 +182,10 @@ _VALIDATORS: dict[str, Callable[[Any], Any]] = {
     "muted_alerts": _subset(ALERT_TYPES),
     "port_watch": _subset(DIRECTIONS),
     "port_rules": validate_rules,
+    "notify_min_severity": _choice("low", "medium", "high"),
+    "notify_details": _boolean,
+    "notify_email": _notify_email,
+    "notify_webhook": _boolean,
     "notify_new_device": _boolean,
     "ask_capture": _boolean,
     "retention_days": _choice(0, 7, 30, 90, 365),
@@ -147,7 +193,7 @@ _VALIDATORS: dict[str, Callable[[Any], Any]] = {
 
 
 # Nombres para los mensajes de error que ve el usuario.
-_NAMES = {"port_rules": "Puertos permitidos", "port_watch": "Avisar de puertos"}
+_NAMES = {"port_rules": "Puertos permitidos", "port_watch": "Avisar de puertos", "notify_email": "Correo"}
 
 
 def validate_changes(changes: Any) -> dict[str, Any]:
