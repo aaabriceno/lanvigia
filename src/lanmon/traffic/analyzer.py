@@ -12,10 +12,11 @@ from lanmon.traffic.dns_monitor import DnsFinding, DnsMonitor
 from lanmon.traffic.malformed import MalformedMonitor
 from lanmon.traffic.port_policy import PortMonitor, PortPolicy, Violation
 from lanmon.traffic.scan_detector import ScanDetector, ScanEpisode, is_local_ip
+from lanmon.traffic.usage import UsageFinding, UsageMonitor
 
 AlertType = Literal[
     "port_scan", "traffic_spike", "arp_spoofing", "broadcast_storm", "beaconing", "port_policy", "rogue_dns",
-    "malformed_packets",
+    "malformed_packets", "unusual_activity",
 ]
 Severity = Literal["low", "medium", "high", "critical"]
 
@@ -29,6 +30,7 @@ _MAX_ALERTS = 500
 _BEACON_QUIET = 3.0
 _PORT_POLICY_GAP = 3600.0
 _DNS_GAP = 3600.0
+_USAGE_GAP = 7200.0
 # Con más puertos que estos, un equipo recibe un solo aviso que los reúne.
 _MAX_PORT_ALERTS = 8
 
@@ -47,6 +49,10 @@ _DEFECTS = {
 }
 # Estos no sirven para explorar: buscan colgar un equipo o esquivar un cortafuegos.
 _ATTACK_DEFECTS = {"land", "oversized", "tiny_fragment"}
+
+
+def _size(count: int) -> str:
+    return f"{count / 1024**3:.1f} GB" if count >= 1024**3 else f"{count / 1024**2:.0f} MB"
 
 
 @dataclass(frozen=True)
@@ -139,6 +145,7 @@ class TrafficAnalyzer:
 
         self._dns = DnsMonitor()
         self._malformed = MalformedMonitor()
+        self._usage = UsageMonitor()
 
         self._lock = threading.Lock()
         # timestamps de paquetes broadcast/multicast
@@ -351,6 +358,59 @@ class TrafficAnalyzer:
                 timestamp=now,
                 metrics={"packets": found.count, "kinds": dict(found.kinds), "targets": sorted(found.targets)[:20]},
             ), group)
+
+    def load_usage(self, rows: list[tuple[str, int, int, int]]) -> None:
+        """Carga lo aprendido en días anteriores: (mac, hora, recibido, enviado)."""
+        with self._lock:
+            self._usage.load(rows)
+
+    def usage_profile(self, mac: str, timestamp: Optional[float] = None) -> dict[str, Any]:
+        with self._lock:
+            return self._usage.profile(mac, time.time() if timestamp is None else timestamp)
+
+    def observe_usage(
+        self, mac: str, ip: str, stat: Any, timestamp: Optional[float] = None
+    ) -> tuple[str, int, int, int]:
+        """Suma el tráfico de un equipo y avisa si se sale de lo habitual. Devuelve el total de la hora."""
+        now = time.time() if timestamp is None else timestamp
+        with self._lock:
+            hour, rx, tx = self._usage.add(mac, stat.rx_bytes, stat.tx_bytes, now)
+            found = self._usage.check(mac, now)
+            group = (
+                self._open_group("unusual_activity", f"{found.kind}|{mac}", now, gap=_USAGE_GAP) if found else None
+            )
+            if found is not None and group is not None:
+                peer = max(stat.peers, key=stat.peers.__getitem__, default=None)
+                self._record_alert(self._usage_alert(found, mac, ip, peer, now), group)
+        return mac, hour, rx, tx
+
+    def _usage_alert(
+        self, found: UsageFinding, mac: str, ip: str, peer: Optional[str], now: float
+    ) -> AnomalyAlert:
+        device = f"Este equipo ({ip})" if ip in self._own_ips else ip
+        severity: Severity
+        if found.kind == "upload":
+            severity = "high" if found.current >= max(500 * 1024**2, found.usual * 10) else "medium"
+            usual = f"{_size(found.usual)}" if found.usual >= 1024**2 else "menos de 1 MB"
+            text = f"{device} subió {_size(found.current)} en menos de una hora; su máximo hasta ahora era {usual}"
+        else:
+            severity = "low"
+            clock = time.strftime("%H:00", time.localtime(now))
+            text = (
+                f"{device} movió {_size(found.current)} a partir de las {clock}, "
+                "una hora en la que no solía usar la red"
+            )
+        if peer is not None:
+            text += f". Ahora se comunica sobre todo con {peer}"
+        return AnomalyAlert(
+            alert_type="unusual_activity",
+            severity=severity,
+            source_ip=ip,
+            source_mac=mac,
+            description=text,
+            timestamp=now,
+            metrics={"kind": found.kind, "current_bytes": found.current, "usual_bytes": found.usual, "peer": peer},
+        )
 
     def _open_group(
         self, alert_type: str, source_key: str, now: float, gap: float = _GROUP_GAP

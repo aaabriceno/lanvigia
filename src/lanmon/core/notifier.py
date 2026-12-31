@@ -35,6 +35,7 @@ _TITLES = {
     "traffic_spike": "Pico de tráfico",
     "port_policy": "Puerto no permitido",
     "malformed_packets": "Paquetes malformados",
+    "unusual_activity": "Actividad fuera de lo habitual",
     "test": "Mensaje de prueba",
 }
 _SEVERITIES = {"low": "baja", "medium": "media", "high": "alta", "critical": "crítica"}

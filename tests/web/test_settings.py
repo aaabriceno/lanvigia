@@ -212,7 +212,7 @@ def test_retention_deletes_only_old_history(env):
     # También se aplica sola mientras la aplicación sigue abierta.
     _fill_history(db, now - 40 * 86400)
     env.manager._next_purge = 0.0
-    env.manager._purge_if_due(db)
+    env.manager._purge_if_due(env.engine)
     assert len(db.get_traffic_history()) == 1
     assert env.device()["alias"] == "Laptop"
 

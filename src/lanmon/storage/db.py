@@ -74,8 +74,11 @@ class Database:
     def _init_schema(self) -> None:
         schema = _SCHEMA_PATH.read_text()
         with self._lock:
+            had_hours = self._conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'traffic_hours'").fetchone()
             self._conn.executescript(schema)
             self._apply_migrations()
+            if had_hours is None:
+                self._fill_traffic_hours()
             self._conn.commit()
 
     def _apply_migrations(self) -> None:
@@ -90,6 +93,46 @@ class Database:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
         # Va aquí y no en schema.sql: en una base antigua la columna aún no existe allí.
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_anomalies_key ON anomalies (alert_key)")
+
+    def _fill_traffic_hours(self) -> None:
+        """Aprovecha las muestras antiguas, que van por IP, si esa IP solo la usó un equipo."""
+        self._conn.execute(
+            """
+            INSERT INTO traffic_hours (mac, hour, rx_bytes, tx_bytes)
+            SELECT d.mac, CAST(t.timestamp / 3600 AS INTEGER), SUM(t.rx_bytes), SUM(t.tx_bytes)
+            FROM (
+                SELECT MIN(mac) AS mac, ip FROM (
+                    SELECT mac, ip FROM devices UNION SELECT mac, ip FROM events
+                    UNION SELECT mac, previous_ip FROM events
+                ) WHERE ip IS NOT NULL GROUP BY ip HAVING COUNT(DISTINCT mac) = 1
+            ) d JOIN traffic_samples t ON t.ip = d.ip
+            GROUP BY 1, 2
+            """
+        )
+
+    def save_traffic_hours(self, rows: list[tuple[str, int, int, int]]) -> None:
+        """Guarda el total de la hora (mac, hora, recibido, enviado), que solo puede crecer."""
+        def _op() -> None:
+            self._conn.executemany(
+                """
+                INSERT INTO traffic_hours (mac, hour, rx_bytes, tx_bytes) VALUES (?, ?, ?, ?)
+                ON CONFLICT(mac, hour) DO UPDATE SET
+                    rx_bytes = MAX(rx_bytes, excluded.rx_bytes), tx_bytes = MAX(tx_bytes, excluded.tx_bytes)
+                """,
+                rows,
+            )
+            self._conn.commit()
+
+        self._run_with_retry(_op)
+
+    def get_traffic_hours(self, since: float) -> list[tuple[str, int, int, int]]:
+        def _op() -> list[tuple[str, int, int, int]]:
+            rows = self._conn.execute(
+                "SELECT mac, hour, rx_bytes, tx_bytes FROM traffic_hours WHERE hour >= ?", (int(since // 3600),)
+            ).fetchall()
+            return [tuple(row) for row in rows]
+
+        return self._run_with_retry(_op)
 
     def save_snapshot(self, devices: list[dict[str, Any]]) -> None:
         """Guarda o actualiza el estado actual de los dispositivos detectados."""
@@ -585,6 +628,11 @@ class Database:
                 else:
                     cursor = self._conn.execute(f"DELETE FROM {table} WHERE timestamp < ?", (before,))
                 deleted += cursor.rowcount
+            if before is None:
+                cursor = self._conn.execute("DELETE FROM traffic_hours")
+            else:
+                cursor = self._conn.execute("DELETE FROM traffic_hours WHERE hour < ?", (int(before // 3600),))
+            deleted += cursor.rowcount
             self._conn.commit()
             if deleted and before is None:
                 self._conn.execute("VACUUM")  # devuelve el espacio al disco

@@ -50,6 +50,7 @@
   --kind-beaconing: #22e5b9;
   --kind-broadcast-storm: #a47735;
   --kind-malformed-packets: #b8c41e;
+  --kind-unusual-activity: #3060d0;
   /* accent: texto y líneas; accent-btn: fondo con letra blanca */
   --accent: #60a5fa;
   --accent-btn: #2563eb;
@@ -102,6 +103,7 @@
   --kind-beaconing: #22a86d;
   --kind-broadcast-storm: #bb7f4c;
   --kind-malformed-packets: #005878;
+  --kind-unusual-activity: #905870;
 }
 
 :root[data-accent="violet"] { --accent: #a78bfa; --accent-btn: #7c3aed; }
@@ -1742,6 +1744,7 @@ textarea {
 [data-kind="beaconing"] { --kind: var(--kind-beaconing); }
 [data-kind="broadcast_storm"] { --kind: var(--kind-broadcast-storm); }
 [data-kind="malformed_packets"] { --kind: var(--kind-malformed-packets); }
+[data-kind="unusual_activity"] { --kind: var(--kind-unusual-activity); }
 [data-kind="joined"] { --kind: var(--ok); }
 [data-kind="ip_changed"] { --kind: var(--accent); }
 [data-kind="ip_conflict"] { --kind: var(--danger); }

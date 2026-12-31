@@ -10,6 +10,7 @@ from lanmon.storage.db import Database
 from lanmon.tracker.tracker import Event, Tracker
 from lanmon.traffic.analyzer import AnomalyAlert, TrafficAnalyzer, TrafficPatternSummary
 from lanmon.traffic.sniffer import Sniffer, TrafficStats
+from lanmon.traffic.usage import HISTORY_DAYS
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,35 @@ class LanMonitorEngine:
         self.audit_logger = audit_logger
         self.event_bus = event_bus or EventBus()
         self._last_snapshot: Optional[EngineCycleSnapshot] = None
+        self._mac_by_ip: dict[str, str] = {}
+        self._load_usage()
+
+    def _load_usage(self) -> None:
+        self.analyzer.load_usage(self.db.get_traffic_hours(since=time.time() - HISTORY_DAYS * 86400))
+
+    def purge_history(self, before: Optional[float] = None) -> int:
+        """Borra el historial y también lo aprendido con él."""
+        deleted = self.db.purge_history(before=before)
+        self._load_usage()
+        return deleted
+
+    def _learn_usage(self, devices: list[Device], traffic: dict[str, TrafficStats], ts: float) -> None:
+        """Suma el tráfico del ciclo a cada equipo. Va por MAC porque la IP puede cambiar."""
+        seen: dict[str, set[str]] = {}
+        for device in devices:
+            seen.setdefault(device.ip, set()).add(device.mac)
+        for ip, macs in seen.items():
+            if len(macs) == 1:
+                self._mac_by_ip[ip] = next(iter(macs))
+            else:  # dos equipos con la misma IP: no se sabe de quién es
+                self._mac_by_ip.pop(ip, None)
+        rows = [
+            self.analyzer.observe_usage(self._mac_by_ip[ip], ip, stat, timestamp=ts)
+            for ip, stat in traffic.items()
+            if ip in self._mac_by_ip and (stat.rx_bytes or stat.tx_bytes)
+        ]
+        if rows:
+            self.db.save_traffic_hours(rows)
 
     def start(self) -> None:
         """Inicia la captura pasiva en segundo plano."""
@@ -114,6 +144,7 @@ class LanMonitorEngine:
                 self.db.log_dns_queries(dns_queries)
             if dns_answers:
                 self.db.save_dns_answers(dns_answers)
+            self._learn_usage(devices, traffic_stats, ts)
             self._save_alerts()
         except Exception as exc:
             if self.audit_logger is not None:

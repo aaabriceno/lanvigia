@@ -1775,7 +1775,8 @@
           const foot = el("div", "alert-row-foot");
           foot.appendChild(el("span", "muted", span));
           if (dev) {
-            const btn = el("button", "tb-btn", `Ver ${labels.deviceName(dev)}`);
+            const name = labels.deviceName(dev);
+            const btn = el("button", "tb-btn", `Ver ${name === "Sin nombre" ? "equipo" : name}`);
             btn.type = "button";
             btn.addEventListener("click", () => selectDevice(dev.ip, dev.mac));
             foot.appendChild(btn);
@@ -2094,6 +2095,7 @@
         ["Actividad", labels.behavior(info.behavior || "Idle")],
         ["Descarga", formatBytes(info.rx_bytes), "download"],
         ["Subida", formatBytes(info.tx_bytes), "upload"],
+        ["Lo habitual", labels.usageText(info.usage, formatBytes), "usage"],
       ].forEach((row) => trafSec.appendChild(makeInfoRow(...row)));
     } else {
       trafSec.appendChild(emptyTraffic(""));

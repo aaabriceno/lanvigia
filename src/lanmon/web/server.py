@@ -295,7 +295,7 @@ class LanMonitorSessionManager:
                 engine = self._engine
             if engine is not None:
                 self._next_purge = 0.0
-                self._purge_if_due(engine.db)
+                self._purge_if_due(engine)
         return self.get_settings()
 
     def _apply_traffic_rules(self, engine: LanMonitorEngine) -> None:
@@ -338,18 +338,18 @@ class LanMonitorSessionManager:
             if self._engine is None:
                 raise DeviceActionError(409, "Desbloquea la base de datos primero.")
             engine = self._engine
-        deleted = engine.db.purge_history()
+        deleted = engine.purge_history()
         if engine.audit_logger is not None:
             engine.audit_logger.log("history_cleared", rows=deleted)
         return deleted
 
-    def _purge_if_due(self, db: Database) -> None:
+    def _purge_if_due(self, engine: LanMonitorEngine) -> None:
         """Aplica el límite de días elegido, como mucho una vez por hora."""
         days = self.settings.load()["retention_days"]
         if not days or time.monotonic() < self._next_purge:
             return
         self._next_purge = time.monotonic() + _PURGE_EVERY_SECONDS
-        db.purge_history(before=time.time() - days * 86400)
+        engine.purge_history(before=time.time() - days * 86400)
 
     def try_auto_unlock(self) -> bool:
         """Intenta desbloquear automáticamente usando LANMON_DB_KEY o el llavero del SO."""
@@ -651,7 +651,7 @@ class LanMonitorSessionManager:
 
             try:
                 engine.run_once()
-                self._purge_if_due(engine.db)
+                self._purge_if_due(engine)
             except Exception as exc:
                 with self._lock:
                     self._last_error = str(exc)
@@ -787,6 +787,7 @@ class LanMonitorSessionManager:
                                 reverse=True,
                             )[:5],
                             "behavior": behavior_map.get(dev.ip, "Idle"),
+                            "usage": engine.analyzer.usage_profile(dev.mac),
                         }
                     )
 
@@ -825,6 +826,7 @@ class LanMonitorSessionManager:
                         "protocols": dict(stat.protocols) if stat else {},
                         "top_peers": [],
                         "behavior": behavior_map.get(row["ip"], "Offline" if not row.get("is_online") else "Idle"),
+                        "usage": engine.analyzer.usage_profile(row["mac"]),
                     }
                 )
 

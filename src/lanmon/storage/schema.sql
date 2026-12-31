@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS dns_answers (
 
 CREATE INDEX IF NOT EXISTS idx_dns_answers_ip ON dns_answers (ip);
 
+CREATE TABLE IF NOT EXISTS traffic_hours (
+    mac TEXT NOT NULL,
+    hour INTEGER NOT NULL,
+    rx_bytes INTEGER NOT NULL,
+    tx_bytes INTEGER NOT NULL,
+    PRIMARY KEY (mac, hour)
+);
+
 CREATE TABLE IF NOT EXISTS subnets (
     cidr TEXT PRIMARY KEY,
     source TEXT NOT NULL,

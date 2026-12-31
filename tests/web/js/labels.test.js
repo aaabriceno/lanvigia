@@ -110,3 +110,9 @@ test("programas: resultado de la verificación", () => {
   assert.equal(L.programCheck("unchecked", null)[0], "Sin comprobar");
   assert.equal(L.programCheck("constructor", null)[0], "Sin comprobar");
 });
+
+test("lo habitual de un equipo", () => {
+  const format = (n) => `${n} B`;
+  assert.equal(L.usageText({ days: 2, days_needed: 5, max_upload: 9 }, format), "Aprendiendo (2 de 5 días)");
+  assert.equal(L.usageText({ days: 5, days_needed: 5, max_upload: 9 }, format), "Sube hasta 9 B por hora");
+});

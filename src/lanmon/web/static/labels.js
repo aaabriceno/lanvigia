@@ -48,6 +48,7 @@
     ["traffic_spike", "Pico de tráfico"],
     ["port_policy", "Puerto no permitido"],
     ["malformed_packets", "Paquetes malformados"],
+    ["unusual_activity", "Actividad fuera de lo habitual"],
   ]);
 
   const DIRECTIONS = new Map([
@@ -92,6 +93,7 @@
     flows: "Conexiones del último ciclo, con sus puertos. El origen es quien la inició; el puerto del destino suele indicar el servicio.",
     external: "Direcciones fuera de tu red con las que se comunican tus equipos.",
     programs: "Programas de esta computadora que usan la red en este momento. Se actualiza cada 3 segundos mientras miras esta vista. Las conexiones muy breves pueden no aparecer. Para ver los de otros equipos haría falta un programa instalado en ellos.",
+    usage: "La aplicación aprende cuánto sube este equipo en cada hora y avisa si lo supera por mucho, o si usa bastante la red a una hora en la que no solía hacerlo. Necesita 5 días distintos con tráfico medido.",
     latency: "Tiempo que tarda el equipo en responder. Menos es mejor.",
     mac: "Identificador de la tarjeta de red.",
   };
@@ -121,6 +123,7 @@
     ["beaconing", "M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13z M8 4.500V8l2.5 1.5"],
     ["broadcast_storm", "M7 8h2 M5 11a4 4 0 0 1 0-6 M11 5a4 4 0 0 1 0 6 M2.8 13.200a7 7 0 0 1 0-10.4 M13.2 2.800a7 7 0 0 1 0 10.4"],
     ["malformed_packets", "M9 1.500H3v13h10V5.500L9 1.500z M9 1.500v4h4 M6 8l4 4 M10 8l-4 4"],
+    ["unusual_activity", "M2 13.500h12 M4 13.500V10 M7 13.500V9 M10 13.500V2 M13 13.500v-4 M8 4l2-2 2 2"],
     ["joined", "M1.5 8H9 M6 5l3 3-3 3 M9.5 2H14v12H9.5"],
     ["left", "M6.5 2H2v12h4.5 M6 8h8.5 M11.5 5l3 3-3 3"],
     ["ip_changed", "M2 5h11 M10 2l3 3-3 3 M14 11H3 M6 8l-3 3 3 3"],
@@ -184,6 +187,12 @@
     Object.hasOwn(PROGRAM_CHECKS, status)
       ? PROGRAM_CHECKS[status](source)
       : ["Sin comprobar", "tag", "No se pudo saber de dónde viene. Puedes comparar su huella con la que publica el autor."];
+
+  // Lo aprendido de un equipo: "Aprendiendo (2 de 5 días)" o su subida máxima por hora.
+  const usageText = (usage, formatBytes) =>
+    usage.days < usage.days_needed
+      ? `Aprendiendo (${usage.days} de ${usage.days_needed} días)`
+      : `Sube hasta ${formatBytes(usage.max_upload)} por hora`;
 
   const programName = (p) => (p.hidden ? "Sin permiso para ver el programa" : p.name);
 
@@ -305,6 +314,7 @@
     portLabel,
     programName,
     programCheck,
+    usageText,
     filterPrograms,
     dnsStatus,
     kindIcon,
